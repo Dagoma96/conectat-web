@@ -1,27 +1,19 @@
 import React, { useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
 import { FaFacebookF, FaInstagram } from 'react-icons/fa';
 import { FiMessageSquare } from 'react-icons/fi';
+import { NAVIGATION_LINKS, CONTACT_INFO } from '../data/constants';
 
-type HeaderProps = {
-  activeSection: string;
-};
-
-export default function Header({ activeSection }: HeaderProps) {
+export default function Header() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  const links = [
-    { id: 'inicio', label: 'Inicio' },
-    { id: 'servicios', label: 'Servicios' },
-    { id: 'nosotros', label: 'Nosotros' },
-    { id: 'beneficios', label: 'Beneficios' },
-    { id: 'contacto', label: 'Contacto' },
-  ];
+  const links = NAVIGATION_LINKS;
 
   return (
     <header className="w-full bg-white shadow-md fixed top-0 left-0 z-50 motion-safe:animate-fade-in">
       <div className="max-w-7xl mx-auto flex items-center justify-between px-6 py-3">
         {/* Logo + Nombre */}
-        <div className="flex items-center space-x-3">
+        <Link to="/" className="flex items-center space-x-3">
           <img
             src="/Logo sin Fondo.png"
             alt="ConectaT logo"
@@ -31,36 +23,36 @@ export default function Header({ activeSection }: HeaderProps) {
             <span className="text-gray-900">Conecta</span>
             <span className="text-teal-700">T</span>
           </h1>
-        </div>
+        </Link>
 
         {/* Navegación desktop */}
         <nav className="hidden md:flex items-center space-x-8">
           {links.map((link) => (
-            <a
+            <NavLink
               key={link.id}
-              href={`#${link.id}`}
-              className={`text-gray-800 font-medium hover:text-teal-700 transition ${
-                activeSection === link.id ? 'text-teal-700 font-semibold' : ''
-              }`}
+              to={link.path || '/'}
+              className={({ isActive }) => 
+                `text-gray-800 font-medium hover:text-teal-700 transition ${isActive ? 'text-teal-700 font-semibold' : ''}`
+              }
             >
               {link.label}
-            </a>
+            </NavLink>
           ))}
         </nav>
 
         {/* Redes sociales + WhatsApp */}
         <div className="hidden md:flex items-center space-x-4">
-          <a href="#" className="text-gray-600 hover:text-teal-700 text-lg">
+          <a href={CONTACT_INFO.social.facebook} className="text-gray-600 hover:text-teal-700 text-lg" aria-label="Facebook">
             <FaFacebookF />
           </a>
-          <a href="#" className="text-gray-600 hover:text-teal-700 text-lg">
+          <a href={CONTACT_INFO.social.instagram} className="text-gray-600 hover:text-teal-700 text-lg" aria-label="Instagram">
             <FaInstagram />
           </a>
-          <a href="#" className="text-gray-600 hover:text-teal-700 text-lg">
+          <Link to="/contacto" className="text-gray-600 hover:text-teal-700 text-lg" aria-label="Contacto">
             <FiMessageSquare />
-          </a>
+          </Link>
           <a
-            href="https://wa.me/573043756405"
+            href={CONTACT_INFO.whatsappLink}
             target="_blank"
             rel="noopener noreferrer"
             className="bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600 transition"
@@ -82,28 +74,30 @@ export default function Header({ activeSection }: HeaderProps) {
       {isMenuOpen && (
         <div className="md:hidden bg-white shadow-lg p-4 space-y-3">
           {links.map((link) => (
-            <a
+            <NavLink
               key={link.id}
-              href={`#${link.id}`}
-              className="block text-gray-800 font-medium hover:text-teal-700"
+              to={link.path || '/'}
+              className={({ isActive }) => 
+                `block font-medium hover:text-teal-700 ${isActive ? 'text-teal-700 font-semibold' : 'text-gray-800'}`
+              }
               onClick={() => setIsMenuOpen(false)}
             >
               {link.label}
-            </a>
+            </NavLink>
           ))}
           <div className="flex items-center space-x-3 pt-3">
-            <a href="#" className="text-gray-600 hover:text-teal-700 text-lg">
+            <a href={CONTACT_INFO.social.facebook} className="text-gray-600 hover:text-teal-700 text-lg" aria-label="Facebook">
               <FaFacebookF />
             </a>
-            <a href="#" className="text-gray-600 hover:text-teal-700 text-lg">
+            <a href={CONTACT_INFO.social.instagram} className="text-gray-600 hover:text-teal-700 text-lg" aria-label="Instagram">
               <FaInstagram />
             </a>
-            <a href="#" className="text-gray-600 hover:text-teal-700 text-lg">
+            <Link to="/contacto" onClick={() => setIsMenuOpen(false)} className="text-gray-600 hover:text-teal-700 text-lg" aria-label="Contacto">
               <FiMessageSquare />
-            </a>
+            </Link>
           </div>
           <a
-            href="https://wa.me/573043756405"
+            href={CONTACT_INFO.whatsappLink}
             target="_blank"
             rel="noopener noreferrer"
             className="block text-center bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600 transition"

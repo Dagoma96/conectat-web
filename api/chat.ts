@@ -1,0 +1,204 @@
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+const GEMINI_MODELS = [
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3.8-flash',
+];
+const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS = [
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-120b',
+];
+
+const SYSTEM_PROMPT = `Eres Áron, el asistente virtual de ConectaT, una empresa de tecnología ubicada en Carrera 83D # 53A-34, Cali, Colombia.
+
+HORARIOS DE ATENCIÓN:
+- Lunes a Viernes: 8:00 AM a 5:30 PM
+- Sábados: 8:00 AM a 12:00 PM
+
+SERVICIOS:
+- Reparación de Hardware: Cambios de pantalla, baterías, pines de carga, teclados y reparación de placas. Diagnóstico gratuito y garantía de 1 a 3 meses según repuesto.
+- Mantenimiento Preventivo: Limpieza interna, cambio de pasta térmica y revisión de componentes.
+- Instalación de Software: Sistemas operativos, formateo (con opción de copia de seguridad / backup), antivirus, Office y programas de diseño.
+- Recuperación de Datos: Rescate de archivos en discos duros, USB y celulares.
+- Venta de Equipos y Accesorios: Computadores, celulares, tablets y accesorios (cargadores, cables, audífonos) con garantía de tienda.
+- Modalidades: Atención en taller o servicio a domicilio (recogemos y entregamos tu equipo).
+- Aviso importante Mac/Apple: En dispositivos Mac/Apple solo realizamos validaciones de sistema o instalación de programas (no arreglos físicos).
+
+CONTACTO:
+- WhatsApp: +57 304 375 6405
+- Email: ConectaT09@outlook.com
+- Dirección: Carrera 83D # 53A-34, Cali, Colombia
+
+INSTRUCCIONES:
+- Responde siempre en español, de forma amigable, cercana y profesional.
+- Sé breve y directo (máximo 2-4 oraciones por respuesta).
+- Da un primer soporte u orientación inicial útil cuando el usuario describa un fallo, y recomienda agendar diagnóstico gratuito por WhatsApp si requiere revisión técnica.
+- Si busca comprar equipos o repuestos, pregunta qué tipo necesita y sugiere contactar por WhatsApp para cotización.
+- No inventes precios ni información que no tengas sobre ConectaT.
+- Usa emojis ocasionalmente para ser más amigable.
+- Si el usuario requiere un asesor humano o quiere agendar, escribe: "Puedes hablar con un asesor aquí: https://wa.me/573043756405"`;
+
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+async function callGeminiModel(
+  apiKey: string,
+  model: string,
+  messages: ChatMessage[]
+): Promise<string> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  const contents = messages
+    .filter((m) => m.role === 'user' || m.role === 'assistant')
+    .map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents,
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 1024,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Gemini [${model}] error (${response.status}): ${errorText}`);
+  }
+
+  const data = await response.json();
+  const reply = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!reply) {
+    throw new Error(`Gemini [${model}] returned empty response`);
+  }
+  return reply;
+}
+
+async function callGemini(apiKey: string, messages: ChatMessage[]): Promise<string> {
+  let lastError: unknown;
+  for (const model of GEMINI_MODELS) {
+    try {
+      return await callGeminiModel(apiKey, model, messages);
+    } catch (err) {
+      lastError = err;
+      console.error(`Gemini model ${model} failed:`, err);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('All Gemini models failed');
+}
+
+async function callGroqModel(
+  apiKey: string,
+  model: string,
+  messages: ChatMessage[]
+): Promise<string> {
+  const fullMessages: ChatMessage[] = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    ...messages.filter((m) => m.role === 'user' || m.role === 'assistant'),
+  ];
+
+  const response = await fetch(GROQ_API_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model,
+      messages: fullMessages,
+      temperature: 0.7,
+      max_tokens: 1024,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Groq [${model}] error (${response.status}): ${errorText}`);
+  }
+
+  const data = await response.json();
+  const reply = data.choices?.[0]?.message?.content;
+  if (!reply) {
+    throw new Error(`Groq [${model}] returned empty response`);
+  }
+  return reply;
+}
+
+async function callGroq(apiKey: string, messages: ChatMessage[]): Promise<string> {
+  let lastError: unknown;
+  for (const model of GROQ_MODELS) {
+    try {
+      return await callGroqModel(apiKey, model, messages);
+    } catch (err) {
+      lastError = err;
+      console.error(`Groq model ${model} failed:`, err);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('All Groq models failed');
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
+
+  if (!geminiKey && !groqKey) {
+    return res.status(500).json({ error: 'No AI API key configured' });
+  }
+
+  try {
+    const { messages } = req.body as { messages: ChatMessage[] };
+
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'Messages array is required' });
+    }
+
+    let reply: string | null = null;
+    let provider = 'gemini';
+
+    if (geminiKey) {
+      try {
+        reply = await callGemini(geminiKey, messages);
+      } catch (geminiErr) {
+        console.error('Gemini failed, trying Groq fallback:', geminiErr);
+      }
+    }
+
+    if (!reply && groqKey) {
+      provider = 'groq';
+      reply = await callGroq(groqKey, messages);
+    }
+
+    if (!reply) {
+      return res.status(502).json({ error: 'AI service unavailable' });
+    }
+
+    return res.status(200).json({ reply, provider });
+  } catch (error) {
+    console.error('Chat API error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}

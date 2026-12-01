@@ -1,55 +1,89 @@
 <!doctype html>
 <html lang="es">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <!-- Google Site Verification (reemplaza el código) -->
-    <meta name="google-site-verification" content="3L6lDeNcS2WIH8AJj5yjHHMu37tLKge7l6kcczRMlgE" />
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <!-- Google Fonts: Poppins (títulos) + Inter (texto) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700;800&display=swap"
-      rel="stylesheet"
-    />
+  <!-- Google Site Verification (reemplaza el código) -->
+  <meta name="google-site-verification" content="3L6lDeNcS2WIH8AJj5yjHHMu37tLKge7l6kcczRMlgE" />
 
-    <!-- Color de la barra del navegador en móviles -->
-    <meta name="theme-color" content="#004d4d" />
+  <!-- Google Fonts: Poppins (títulos) + Inter (texto) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700;800&display=swap"
+    rel="stylesheet" />
 
-    <!-- Title y descripción -->
-    <title>ConectaT | Tecnología que te entiende</title>
-    <meta
-      name="description"
-      content="ConectaT - Compra, vende y repara tus dispositivos con confianza, rapidez y servicio cercano."
-    />
+  <!-- Color de la barra del navegador en móviles -->
+  <meta name="theme-color" content="#004d4d" />
 
-    <!-- Palabras clave -->
-    <meta
-      name="keywords"
-      content="ConectaT, reparación de celulares, venta de computadores, accesorios tecnológicos, diagnóstico gratuito"
-    />
+  <!-- Title y descripción -->
+  <title>ConectaT | Tecnología que te entiende</title>
+  <meta name="description"
+    content="ConectaT - Compra, vende y repara tus dispositivos con confianza, rapidez y servicio cercano." />
 
-    <!-- Redes sociales (Open Graph) -->
-    <meta property="og:title" content="ConectaT | Tecnología que te entiende" />
-    <meta
-      property="og:description"
-      content="Compra, vende y repara tus dispositivos con total confianza y garantía."
-    />
-    <meta property="og:image" content="/hero-image.png" />
-    <meta property="og:url" content="https://conectat-web.vercel.app/" />
-    <meta property="og:type" content="website" />
+  <!-- Palabras clave -->
+  <meta name="keywords"
+    content="ConectaT, reparación de celulares, venta de computadores, accesorios tecnológicos, diagnóstico gratuito" />
 
-    <!-- Twitter Cards -->
-    <meta name="twitter:card" content="summary_large_image" />
+  <!-- Redes sociales (Open Graph) -->
+  <meta property="og:title" content="ConectaT | Tecnología que te entiende" />
+  <meta property="og:description" content="Compra, vende y repara tus dispositivos con total confianza y garantía." />
+  <meta property="og:image" content="https://conectat-web.vercel.app/Logo%20sin%20Fondo.png" />
+  <meta property="og:url" content="https://conectat-web.vercel.app/" />
+  <meta property="og:type" content="website" />
 
-    <!-- Autor -->
-    <meta name="author" content="ConectaT" />
-  </head>
-  <body class="antialiased">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+  <!-- Twitter Cards -->
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <!-- Autor -->
+  <meta name="author" content="ConectaT" />
+  <!-- Schema.org JSON-LD -->
+  <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "LocalBusiness",
+        "name": "ConectaT",
+        "image": "https://conectat-web.vercel.app/Logo%20sin%20Fondo.png",
+        "url": "https://conectat-web.vercel.app/",
+        "telephone": "+573043756405",
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "Carrera 83D # 53A-34",
+          "addressLocality": "Cali",
+          "addressCountry": "CO"
+        },
+        "openingHoursSpecification": [
+          {
+            "@type": "OpeningHoursSpecification",
+            "dayOfWeek": [
+              "Monday",
+              "Tuesday",
+              "Wednesday",
+              "Thursday",
+              "Friday"
+            ],
+            "opens": "08:00",
+            "closes": "17:30"
+          },
+          {
+            "@type": "OpeningHoursSpecification",
+            "dayOfWeek": [
+              "Saturday"
+            ],
+            "opens": "08:00",
+            "closes": "12:00"
+          }
+        ]
+      }
+    </script>
+</head>
+
+<body class="antialiased">
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
 </html>

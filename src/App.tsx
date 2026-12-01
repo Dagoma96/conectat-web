@@ -1,95 +1,53 @@
 // src/App.tsx
-import { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Outlet, useLocation } from 'react-router-dom';
 import Header from './components/Header';
-import Hero from './components/Hero';
-import Services from './components/Services';
-import About from './components/About';
-import Benefits from './components/Benefits';
-import Contact from './components/Contact';
-import Footer from './components/Footer';
+import Home from './components/Home';
 import ErrorBoundary from './components/ErrorBoundary';
 import GlobalErrorCatcher from './components/GlobalErrorCatcher';
-import { scrollToSection } from './utils/scrollToSection';
 import ChatBot from './components/ChatBot';
+import ScrollToTop from './components/ScrollToTop';
 
-function MainPage() {
-  const [activeSection, setActiveSection] = useState('inicio');
-  const [scrollProgress, setScrollProgress] = useState(0);
+// Lazy load components that are not immediately visible
+const Services = lazy(() => import('./components/Services'));
+const About = lazy(() => import('./components/About'));
+const Process = lazy(() => import('./components/Process'));
+const Contact = lazy(() => import('./components/Contact'));
+const Footer = lazy(() => import('./components/Footer'));
+
+function ScrollReset() {
+  const { pathname } = useLocation();
 
   useEffect(() => {
-    const sections = ['inicio', 'servicios', 'nosotros', 'beneficios', 'contacto'];
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
-    const handleScroll = () => {
-      const scrollPosition = window.scrollY + 150;
-      let current = 'inicio';
+  return null;
+}
 
-      for (const section of sections) {
-        const el = document.getElementById(section);
-        if (el) {
-          const { offsetTop, offsetHeight } = el;
-          if (scrollPosition >= offsetTop && scrollPosition < offsetTop + offsetHeight) {
-            current = section;
-            break;
-          }
-        }
-      }
-
-      setActiveSection(current);
-
-      const totalHeight = document.body.scrollHeight - window.innerHeight;
-      const progress = totalHeight > 0 ? (window.scrollY / totalHeight) * 100 : 0;
-      setScrollProgress(progress);
-    };
-
-    if (window.location.hash) {
-      const hash = window.location.hash.replace('#', '');
-      setTimeout(() => scrollToSection(hash), 400);
-    }
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll();
-
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
+function Layout() {
   return (
     <div className="min-h-screen bg-white">
-      {/* Barra de progreso */}
-      <div
-        className="fixed top-0 left-0 h-1 bg-gradient-to-r from-teal-600 to-teal-700 z-[60] transition-all duration-200"
-        style={{ width: `${scrollProgress}%` }}
-      />
-
       <GlobalErrorCatcher />
       <ErrorBoundary label="Header">
-        <Header activeSection={activeSection} />
+        <Header />
       </ErrorBoundary>
 
       <main>
-        <ErrorBoundary label="Hero">
-          <Hero />
-        </ErrorBoundary>
-        <ErrorBoundary label="Services">
-          <Services />
-        </ErrorBoundary>
-        <ErrorBoundary label="About">
-          <About />
-        </ErrorBoundary>
-        <ErrorBoundary label="Benefits">
-          <Benefits />
-        </ErrorBoundary>
-        <ErrorBoundary label="Contact">
-          <Contact />
-        </ErrorBoundary>
+        <Suspense fallback={<div className="h-96 flex items-center justify-center"><div className="w-8 h-8 border-4 border-teal-600 border-t-transparent rounded-full animate-spin"></div></div>}>
+          <Outlet />
+        </Suspense>
       </main>
 
       <ErrorBoundary label="Footer">
-        <Footer />
+        <Suspense fallback={null}>
+          <Footer />
+        </Suspense>
       </ErrorBoundary>
 
       {/* ChatBot personalizado */}
       <ChatBot />
+      <ScrollToTop />
     </div>
   );
 }
@@ -97,8 +55,35 @@ function MainPage() {
 function App() {
   return (
     <Router>
+      <ScrollReset />
       <Routes>
-        <Route path="/" element={<MainPage />} />
+        <Route path="/" element={<Layout />}>
+          <Route index element={
+            <ErrorBoundary label="Home">
+              <Home />
+            </ErrorBoundary>
+          } />
+          <Route path="servicios" element={
+            <ErrorBoundary label="Services">
+              <Services />
+            </ErrorBoundary>
+          } />
+          <Route path="nosotros" element={
+            <ErrorBoundary label="About">
+              <About />
+            </ErrorBoundary>
+          } />
+          <Route path="proceso" element={
+            <ErrorBoundary label="Process">
+              <Process />
+            </ErrorBoundary>
+          } />
+          <Route path="contacto" element={
+            <ErrorBoundary label="Contact">
+              <Contact />
+            </ErrorBoundary>
+          } />
+        </Route>
       </Routes>
     </Router>
   );
