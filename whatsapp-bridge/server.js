@@ -6,11 +6,15 @@ import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
 import QRCode from 'qrcode';
 import pino from 'pino';
-import makeWASocket, {
-  Browsers,
-  DisconnectReason,
-  useMultiFileAuthState,
-} from '@whiskeysockets/baileys';
+import * as baileys from '@whiskeysockets/baileys';
+
+const makeWASocketFn =
+  typeof baileys.makeWASocket === 'function'
+    ? baileys.makeWASocket
+    : typeof baileys.default === 'function'
+      ? baileys.default
+      : baileys.default?.default;
+const { Browsers, DisconnectReason, useMultiFileAuthState } = baileys;
 
 const PORT = Number(process.env.PORT || 8080);
 const AGENT_NUMBER = (process.env.AGENT_WHATSAPP_NUMBER || '573043756405').replace(/\D/g, '');
@@ -76,7 +80,7 @@ async function startWhatsApp() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
   waState = 'connecting_socket';
-  sock = makeWASocket({
+  sock = makeWASocketFn({
     auth: state,
     logger: pino({ level: 'warn' }),
     printQRInTerminal: false,
