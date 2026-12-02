@@ -200,7 +200,7 @@ io.on('connection', (socket) => {
 
     if (isNew && agentChatId && context) {
       try {
-        const intro = `🔔 <b>[Web #${escapeHtml(sessionId)}]</b> Nuevo cliente solicita asesor humano.\n\n<i>Resumen previo:</i>\n${escapeHtml(String(context).slice(0, 600))}\n\n<i>(Responde citando este mensaje para contestar en la web)</i>`;
+        const intro = `🔔 <b>[Web #${escapeHtml(sessionId)}]</b> Nuevo cliente solicita asesor humano.\n\n<i>Resumen previo:</i>\n${escapeHtml(String(context).slice(0, 2500))}\n\n<i>(Responde citando este mensaje para contestar en la web)</i>`;
         const sent = await sendToAgent(intro);
         if (sent?.message_id) {
           tgMsgToSession.set(sent.message_id, sessionId);

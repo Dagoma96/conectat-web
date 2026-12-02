@@ -115,7 +115,7 @@ const ChatBot = () => {
       .join(' | ');
 
     const historyContext = messages
-      .slice(-6)
+      .slice(-12)
       .map((m) => `${m.type === 'user' ? 'Cliente' : 'Áron'}: ${m.text}`)
       .join('\n');
 
@@ -138,12 +138,15 @@ const ChatBot = () => {
       if (connected) {
         setHumanMode(true);
         setBridgeConnected(true);
+        const hasPriorContext = messages.length > 1;
         setMessages((prev) => [
           ...prev,
           {
             id: Date.now() + 1,
             type: 'bot',
-            text: `¡Conectado con un asesor humano de ConectaT! 🙋‍♂️ (Sesión #${sessionIdRef.current})\nEscribe tu consulta aquí y te responderemos en tiempo real.`,
+            text: hasPriorContext
+              ? `¡Conectado con un asesor humano de ConectaT! 🙋‍♂️ (Sesión #${sessionIdRef.current})\nYa le compartimos el detalle de tu consulta; en un momento continuará contigo aquí mismo.`
+              : `¡Conectado con un asesor humano de ConectaT! 🙋‍♂️ (Sesión #${sessionIdRef.current})\nCuéntanos en qué te podemos ayudar y te responderemos en tiempo real.`,
           },
         ]);
       } else {
