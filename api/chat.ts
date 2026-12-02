@@ -39,17 +39,38 @@ INSTRUCCIONES:
 - Si busca comprar equipos o repuestos, pregunta qué tipo necesita y sugiere contactar por WhatsApp para cotización.
 - No inventes precios ni información que no tengas sobre ConectaT.
 - Usa emojis ocasionalmente para ser más amigable.
+- Si aún no conoces el nombre o datos de contacto del usuario, puedes invitarlo de forma muy sutil, amigable y formal a compartir su nombre, correo o número (por ejemplo, para darle un seguimiento personalizado), pero si no los proporciona o prefiere no darlos, continúa ayudándolo con total naturalidad y sin insistir.
+- Si el usuario ya compartió su nombre o datos, trátalo por su nombre con amabilidad y no vuelvas a pedirle esos datos.
 - Si el usuario requiere un asesor humano o quiere agendar, escribe: "Puedes hablar con un asesor aquí: https://wa.me/573043756405"`;
+
+interface LeadInfo {
+  name?: string;
+  email?: string;
+  phone?: string;
+}
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
+function buildSystemPrompt(lead?: LeadInfo): string {
+  if (!lead || (!lead.name && !lead.email && !lead.phone)) {
+    return SYSTEM_PROMPT;
+  }
+  const parts = [
+    lead.name ? `Nombre: ${lead.name}` : null,
+    lead.email ? `Correo: ${lead.email}` : null,
+    lead.phone ? `Teléfono: ${lead.phone}` : null,
+  ].filter(Boolean);
+  return `${SYSTEM_PROMPT}\n\nDATOS DEL USUARIO YA REGISTRADOS (no los vuelvas a pedir):\n- ${parts.join('\n- ')}`;
+}
+
 async function callGeminiModel(
   apiKey: string,
   model: string,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  systemPrompt: string
 ): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
@@ -64,7 +85,7 @@ async function callGeminiModel(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      system_instruction: { parts: [{ text: systemPrompt }] },
       contents,
       generationConfig: {
         temperature: 0.7,
@@ -86,11 +107,15 @@ async function callGeminiModel(
   return reply;
 }
 
-async function callGemini(apiKey: string, messages: ChatMessage[]): Promise<string> {
+async function callGemini(
+  apiKey: string,
+  messages: ChatMessage[],
+  systemPrompt: string
+): Promise<string> {
   let lastError: unknown;
   for (const model of GEMINI_MODELS) {
     try {
-      return await callGeminiModel(apiKey, model, messages);
+      return await callGeminiModel(apiKey, model, messages, systemPrompt);
     } catch (err) {
       lastError = err;
       console.error(`Gemini model ${model} failed:`, err);
@@ -102,10 +127,11 @@ async function callGemini(apiKey: string, messages: ChatMessage[]): Promise<stri
 async function callGroqModel(
   apiKey: string,
   model: string,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  systemPrompt: string
 ): Promise<string> {
   const fullMessages: ChatMessage[] = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
     ...messages.filter((m) => m.role === 'user' || m.role === 'assistant'),
   ];
 
@@ -136,11 +162,15 @@ async function callGroqModel(
   return reply;
 }
 
-async function callGroq(apiKey: string, messages: ChatMessage[]): Promise<string> {
+async function callGroq(
+  apiKey: string,
+  messages: ChatMessage[],
+  systemPrompt: string
+): Promise<string> {
   let lastError: unknown;
   for (const model of GROQ_MODELS) {
     try {
-      return await callGroqModel(apiKey, model, messages);
+      return await callGroqModel(apiKey, model, messages, systemPrompt);
     } catch (err) {
       lastError = err;
       console.error(`Groq model ${model} failed:`, err);
@@ -170,18 +200,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { messages } = req.body as { messages: ChatMessage[] };
+    const { messages, lead } = req.body as { messages: ChatMessage[]; lead?: LeadInfo };
 
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: 'Messages array is required' });
     }
 
+    const systemPrompt = buildSystemPrompt(lead);
     let reply: string | null = null;
     let provider = 'gemini';
 
     if (geminiKey) {
       try {
-        reply = await callGemini(geminiKey, messages);
+        reply = await callGemini(geminiKey, messages, systemPrompt);
       } catch (geminiErr) {
         console.error('Gemini failed, trying Groq fallback:', geminiErr);
       }
@@ -189,7 +220,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!reply && groqKey) {
       provider = 'groq';
-      reply = await callGroq(groqKey, messages);
+      reply = await callGroq(groqKey, messages, systemPrompt);
     }
 
     if (!reply) {

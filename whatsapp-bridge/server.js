@@ -10,6 +10,10 @@ const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const CHAT_ID_FILE = process.env.HOME
   ? path.join(process.env.HOME, 'telegram_chat_id.txt')
   : './telegram_chat_id.txt';
+const LEADS_FILE = process.env.HOME
+  ? path.join(process.env.HOME, 'leads.json')
+  : './leads.json';
+const ADMIN_TOKEN = process.env.BRIDGE_ADMIN_TOKEN || 'changeme';
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS || 'https://conectat-web.vercel.app,http://localhost:5174'
 )
@@ -239,6 +243,48 @@ io.on('connection', (socket) => {
       await sendToAgent(`ℹ️ El cliente finalizó la sesión <b>#${escapeHtml(sessionId)}</b> y volvió con Áron.`).catch(() => {});
     }
   });
+});
+
+function readLeads() {
+  try {
+    if (fs.existsSync(LEADS_FILE)) {
+      return JSON.parse(fs.readFileSync(LEADS_FILE, 'utf8'));
+    }
+  } catch (err) {
+    console.warn('Could not read leads file:', err?.message);
+  }
+  return [];
+}
+
+function saveLead(lead) {
+  const leads = readLeads();
+  const record = {
+    id: Date.now().toString(36),
+    sessionId: lead.sessionId || null,
+    name: String(lead.name || '').trim().slice(0, 120),
+    email: String(lead.email || '').trim().slice(0, 160),
+    phone: String(lead.phone || '').trim().slice(0, 40),
+    createdAt: new Date().toISOString(),
+  };
+  leads.push(record);
+  fs.writeFileSync(LEADS_FILE, JSON.stringify(leads, null, 2), 'utf8');
+  return record;
+}
+
+app.post('/api/leads', (req, res) => {
+  const { name, email, phone, sessionId } = req.body || {};
+  if (!name && !email && !phone) {
+    return res.status(400).json({ error: 'At least one contact field is required' });
+  }
+  const record = saveLead({ name, email, phone, sessionId });
+  return res.status(201).json({ ok: true, lead: record });
+});
+
+app.get('/api/leads', (req, res) => {
+  if (req.query.token !== ADMIN_TOKEN) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  return res.json({ ok: true, count: readLeads().length, leads: readLeads() });
 });
 
 app.get('/health', (_req, res) => {

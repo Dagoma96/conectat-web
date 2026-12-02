@@ -18,6 +18,12 @@ interface ChatHistoryMessage {
   content: string;
 }
 
+interface LeadInfo {
+  name: string;
+  email: string;
+  phone: string;
+}
+
 const ChatBot = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -27,6 +33,9 @@ const ChatBot = () => {
   const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>([]);
   const [humanMode, setHumanMode] = useState(false);
   const [bridgeConnected, setBridgeConnected] = useState(false);
+  const [leadInfo, setLeadInfo] = useState<LeadInfo>({ name: '', email: '', phone: '' });
+  const [leadHandled, setLeadHandled] = useState(false);
+  const [leadSaving, setLeadSaving] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -97,10 +106,20 @@ const ChatBot = () => {
     });
     socketRef.current = socket;
 
-    const context = messages
+    const leadSummary = [
+      leadInfo.name ? `Nombre: ${leadInfo.name}` : null,
+      leadInfo.phone ? `Teléfono: ${leadInfo.phone}` : null,
+      leadInfo.email ? `Correo: ${leadInfo.email}` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const historyContext = messages
       .slice(-6)
       .map((m) => `${m.type === 'user' ? 'Cliente' : 'Áron'}: ${m.text}`)
       .join('\n');
+
+    const context = leadSummary ? `Datos: ${leadSummary}\n${historyContext}` : historyContext;
 
     let settled = false;
 
@@ -208,7 +227,10 @@ const ChatBot = () => {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: updatedHistory }),
+        body: JSON.stringify({
+          messages: updatedHistory,
+          lead: leadInfo.name || leadInfo.email || leadInfo.phone ? leadInfo : undefined,
+        }),
       });
 
       if (!response.ok) {
@@ -259,6 +281,43 @@ const ChatBot = () => {
         text: 'Has vuelto a conversar con Áron (Asistente Virtual). 👋 ¿En qué más te puedo ayudar?',
       },
     ]);
+  };
+
+  const handleSaveLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const { name, email, phone } = leadInfo;
+    if (!name.trim() && !email.trim() && !phone.trim()) {
+      setLeadHandled(true);
+      return;
+    }
+    setLeadSaving(true);
+    try {
+      await fetch(`${WA_BRIDGE_URL}/api/leads`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: sessionIdRef.current,
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+        }),
+      });
+    } catch (err) {
+      console.warn('No se pudo guardar el contacto:', err);
+    } finally {
+      setLeadSaving(false);
+      setLeadHandled(true);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + Math.random(),
+          type: 'bot',
+          text: name.trim()
+            ? `¡Mucho gusto, ${name.trim()}! 😊 Gracias por compartir tus datos. ¿En qué más te puedo ayudar?`
+            : '¡Gracias por compartir tus datos! 😊 Seguimos por aquí, ¿en qué más te puedo ayudar?',
+        },
+      ]);
+    }
   };
 
   const handleOptionClick = (id: number, label: string) => {
@@ -433,6 +492,57 @@ const ChatBot = () => {
                     </button>
                   ))}
                 </div>
+              )}
+
+              {/* Formulario sutil opcional de contacto */}
+              {!showOptions && !leadHandled && !humanMode && messages.length >= 2 && (
+                <form
+                  onSubmit={handleSaveLead}
+                  className="bg-white border border-teal-100 rounded-2xl p-3 shadow-sm space-y-2 ml-11"
+                >
+                  <p className="text-xs text-gray-600 leading-snug">
+                    Si gustas, compárteme tus datos para darte un seguimiento más cercano <span className="text-gray-400">(opcional)</span>:
+                  </p>
+                  <input
+                    type="text"
+                    placeholder="Tu nombre"
+                    value={leadInfo.name}
+                    onChange={(e) => setLeadInfo((p) => ({ ...p, name: e.target.value }))}
+                    className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="email"
+                      placeholder="Correo"
+                      value={leadInfo.email}
+                      onChange={(e) => setLeadInfo((p) => ({ ...p, email: e.target.value }))}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                    />
+                    <input
+                      type="tel"
+                      placeholder="Número / WhatsApp"
+                      value={leadInfo.phone}
+                      onChange={(e) => setLeadInfo((p) => ({ ...p, phone: e.target.value }))}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setLeadHandled(true)}
+                      className="text-xs text-gray-500 hover:text-gray-700 px-2 py-1"
+                    >
+                      Omitir
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={leadSaving}
+                      className="text-xs bg-teal-600 text-white px-3 py-1 rounded-lg hover:bg-teal-700 transition font-medium disabled:opacity-50"
+                    >
+                      {leadSaving ? 'Guardando...' : 'Enviar'}
+                    </button>
+                  </div>
+                </form>
               )}
 
               <div ref={messagesEndRef} />
