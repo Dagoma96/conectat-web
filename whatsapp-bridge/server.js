@@ -9,14 +9,13 @@ import pino from 'pino';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  fetchLatestBaileysVersion,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
 
 const PORT = Number(process.env.PORT || 8080);
 const AGENT_NUMBER = (process.env.AGENT_WHATSAPP_NUMBER || '573043756405').replace(/\D/g, '');
 const ADMIN_TOKEN = process.env.BRIDGE_ADMIN_TOKEN || 'changeme';
-const AUTH_DIR = process.env.AUTH_DIR || (process.env.HOME ? path.join(process.env.HOME, 'baileys_auth') : './baileys_auth');
+const AUTH_DIR = process.env.AUTH_DIR || '/tmp/baileys_auth';
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://conectat-web.vercel.app,http://localhost:5174')
   .split(',')
   .map((s) => s.trim())
@@ -76,20 +75,8 @@ async function startWhatsApp() {
   waState = 'loading_auth';
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
-  let version;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    const res = await fetchLatestBaileysVersion({ signal: controller.signal });
-    clearTimeout(timer);
-    version = res.version;
-  } catch (err) {
-    console.warn('fetchLatestBaileysVersion failed, using default:', err?.message);
-  }
-
   waState = 'connecting_socket';
   sock = makeWASocket({
-    ...(version ? { version } : {}),
     auth: state,
     logger: pino({ level: 'warn' }),
     printQRInTerminal: false,
