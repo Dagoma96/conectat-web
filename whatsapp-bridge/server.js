@@ -4,28 +4,160 @@ import fs from 'node:fs';
 import express from 'express';
 import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
-import QRCode from 'qrcode';
-import pino from 'pino';
-import * as baileys from '@whiskeysockets/baileys';
-
-const makeWASocketFn =
-  typeof baileys.makeWASocket === 'function'
-    ? baileys.makeWASocket
-    : typeof baileys.default === 'function'
-      ? baileys.default
-      : baileys.default?.default;
-const { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } = baileys;
 
 const PORT = Number(process.env.PORT || 8080);
-const AGENT_NUMBER = (process.env.AGENT_WHATSAPP_NUMBER || '573043756405').replace(/\D/g, '');
-const ADMIN_TOKEN = process.env.BRIDGE_ADMIN_TOKEN || 'changeme';
-const AUTH_DIR = process.env.AUTH_DIR || '/tmp/baileys_auth';
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://conectat-web.vercel.app,http://localhost:5174')
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const CHAT_ID_FILE = process.env.HOME
+  ? path.join(process.env.HOME, 'telegram_chat_id.txt')
+  : './telegram_chat_id.txt';
+const ALLOWED_ORIGINS = (
+  process.env.ALLOWED_ORIGINS || 'https://conectat-web.vercel.app,http://localhost:5174'
+)
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
 
-fs.mkdirSync(AUTH_DIR, { recursive: true });
+let agentChatId = process.env.TELEGRAM_CHAT_ID || loadSavedChatId();
+let lastSessionId = null;
+let pollingOffset = 0;
+
+/** Maps Telegram message_id -> web sessionId */
+const tgMsgToSession = new Map();
+/** Active web sessions metadata */
+const activeSessions = new Map();
+
+function loadSavedChatId() {
+  try {
+    if (fs.existsSync(CHAT_ID_FILE)) {
+      const saved = fs.readFileSync(CHAT_ID_FILE, 'utf8').trim();
+      return saved || null;
+    }
+  } catch (err) {
+    console.warn('Could not read saved chat id:', err?.message);
+  }
+  return null;
+}
+
+function saveChatId(chatId) {
+  agentChatId = String(chatId);
+  try {
+    fs.writeFileSync(CHAT_ID_FILE, agentChatId, 'utf8');
+  } catch (err) {
+    console.warn('Could not persist chat id:', err?.message);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function tgApi(method, body) {
+  if (!TELEGRAM_BOT_TOKEN) throw new Error('TELEGRAM_BOT_TOKEN not configured');
+  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!data.ok) {
+    throw new Error(`Telegram ${method} error: ${data.description || res.status}`);
+  }
+  return data.result;
+}
+
+async function sendToAgent(htmlText) {
+  if (!agentChatId) throw new Error('Agent Telegram chat not linked yet');
+  return tgApi('sendMessage', {
+    chat_id: agentChatId,
+    text: htmlText,
+    parse_mode: 'HTML',
+  });
+}
+
+async function pollTelegram() {
+  if (!TELEGRAM_BOT_TOKEN) return;
+
+  while (true) {
+    try {
+      const updates = await tgApi('getUpdates', {
+        offset: pollingOffset,
+        timeout: 25,
+        allowed_updates: ['message'],
+      });
+
+      for (const update of updates) {
+        pollingOffset = update.update_id + 1;
+        const msg = update.message;
+        if (!msg || !msg.text) continue;
+
+        const chatId = String(msg.chat.id);
+        const text = msg.text.trim();
+
+        if (text === '/start') {
+          saveChatId(chatId);
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            text: '✅ ¡Conectado a ConectaT! Aquí recibirás en tiempo real los mensajes de clientes que pidan asesor en la web.\n\nPara responder a un cliente, simplemente haz "Responder" (citar) sobre su mensaje.',
+          });
+          continue;
+        }
+
+        if (!agentChatId) {
+          saveChatId(chatId);
+        }
+
+        if (chatId !== String(agentChatId)) continue;
+
+        // 1) Quoted reply lookup
+        const replyMsg = msg.reply_to_message;
+        let targetSession = replyMsg?.message_id
+          ? tgMsgToSession.get(replyMsg.message_id)
+          : null;
+        let cleanText = text;
+
+        // 2) Fallback: [Web #XXXX] in quoted message text
+        if (!targetSession && replyMsg?.text) {
+          const qMatch = replyMsg.text.match(/\[Web #([A-Za-z0-9_-]+)\]/i);
+          if (qMatch) targetSession = qMatch[1];
+        }
+
+        // 3) Fallback: #XXXX prefix
+        if (!targetSession) {
+          const prefixMatch = text.match(/^#([A-Za-z0-9_-]+)\s+([\s\S]+)$/);
+          if (prefixMatch) {
+            targetSession = prefixMatch[1];
+            cleanText = prefixMatch[2].trim();
+          }
+        }
+
+        // 4) Fallback: last active session
+        if (!targetSession) {
+          targetSession = lastSessionId;
+        }
+
+        if (targetSession && activeSessions.has(targetSession)) {
+          io.to(`session:${targetSession}`).emit('agent_reply', {
+            text: cleanText,
+            timestamp: Date.now(),
+          });
+        } else {
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            text: targetSession
+              ? `⚠️ La sesión #${targetSession} ya no está activa en la web.`
+              : '⚠️ No hay sesiones web activas en este momento.',
+          }).catch(() => {});
+        }
+      }
+    } catch (err) {
+      console.error('Telegram poll error:', err?.message || err);
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
+}
 
 const app = express();
 app.use(cors({ origin: ALLOWED_ORIGINS, credentials: true }));
@@ -40,225 +172,6 @@ const io = new SocketIOServer(server, {
   },
 });
 
-let sock = null;
-let waConnected = false;
-let latestQr = null;
-let lastSessionId = null;
-let lastCloseReason = null;
-let waState = 'starting';
-let reconnectTimer = null;
-let discoveredAgentLid = null;
-
-/** Maps WhatsApp message ID -> web sessionId */
-const waMsgToSession = new Map();
-/** Tracks message IDs sent by this bridge to avoid self-chat echo loops */
-const botSentIds = new Set();
-/** Deduplicate inbound WhatsApp message IDs */
-const processedInboundIds = new Set();
-/** Active web sessions metadata */
-const activeSessions = new Map();
-/** Store recent sent messages for Baileys getMessage retry handler */
-const sentMessagesStore = new Map();
-/** Serialize outbound WhatsApp sends to prevent Signal session ratchet races */
-let sendQueue = Promise.resolve();
-
-function sendWhatsAppText(jid, text) {
-  const job = sendQueue.then(async () => {
-    if (!sock || !waConnected) throw new Error('WhatsApp not connected');
-    const sent = await sock.sendMessage(jid, { text });
-    if (sent?.key?.id) {
-      botSentIds.add(sent.key.id);
-      sentMessagesStore.set(sent.key.id, sent);
-      if (sentMessagesStore.size > 200) {
-        const oldestKey = sentMessagesStore.keys().next().value;
-        sentMessagesStore.delete(oldestKey);
-      }
-    }
-    return sent;
-  });
-  sendQueue = job.catch(() => {});
-  return job;
-}
-
-function getAgentJid() {
-  return `${AGENT_NUMBER}@s.whatsapp.net`;
-}
-
-function extractText(msg) {
-  const m = msg?.message;
-  if (!m) return '';
-  return (
-    m.conversation ||
-    m.extendedTextMessage?.text ||
-    m.imageMessage?.caption ||
-    m.videoMessage?.caption ||
-    ''
-  ).trim();
-}
-
-function normalizePhone(jid) {
-  return (jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-}
-
-async function startWhatsApp() {
-  if (waState === 'loading_auth' || waState === 'connecting_socket' || waState === 'connected') return;
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
-  waState = 'loading_auth';
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-
-  let version;
-  try {
-    const res = await Promise.race([
-      fetchLatestBaileysVersion(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
-    ]);
-    version = res?.version;
-  } catch (err) {
-    console.warn('fetchLatestBaileysVersion failed, using default:', err?.message);
-  }
-
-  waState = 'connecting_socket';
-  sock = makeWASocketFn({
-    ...(version ? { version } : {}),
-    auth: state,
-    logger: pino({ level: 'warn' }),
-    printQRInTerminal: false,
-    browser: Browsers.ubuntu('Chrome'),
-    syncFullHistory: false,
-    markOnlineOnConnect: false,
-    getMessage: async (key) => sentMessagesStore.get(key.id)?.message,
-  });
-
-  sock.ev.on('creds.update', saveCreds);
-
-  sock.ev.on('connection.update', (update) => {
-    const { connection, lastDisconnect, qr } = update;
-    if (qr) {
-      latestQr = qr;
-      waConnected = false;
-      waState = 'qr_ready';
-      console.log('New WhatsApp QR generated. Open /qr to scan.');
-    }
-    if (connection === 'open') {
-      waConnected = true;
-      latestQr = null;
-      lastCloseReason = null;
-      waState = 'connected';
-      console.log('WhatsApp connected successfully.');
-    }
-    if (connection === 'close') {
-      waConnected = false;
-      const statusCode = lastDisconnect?.error?.output?.statusCode;
-      const errMsg = lastDisconnect?.error?.message || 'unknown';
-      lastCloseReason = `${statusCode || 'none'}: ${errMsg}`;
-      const isQrExpired = statusCode === 408 && errMsg.toLowerCase().includes('qr');
-      const shouldReconnect = !isQrExpired && statusCode !== DisconnectReason.loggedOut;
-      waState = isQrExpired ? 'qr_expired' : shouldReconnect ? 'reconnecting' : 'closed';
-      if (isQrExpired) latestQr = null;
-      console.warn('WhatsApp connection closed.', lastCloseReason, 'reconnect=', shouldReconnect);
-      if (shouldReconnect) {
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          startWhatsApp().catch((e) => {
-            waState = `error: ${e?.message || e}`;
-          });
-        }, 3000);
-      } else if (statusCode === DisconnectReason.loggedOut) {
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-        fs.mkdirSync(AUTH_DIR, { recursive: true });
-      }
-    }
-  });
-
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify' && type !== 'append') return;
-
-    const myPhone = normalizePhone(sock.user?.id);
-    const myLid = normalizePhone(sock.user?.lid);
-
-    for (const msg of messages) {
-      const msgId = msg.key?.id;
-      if (!msgId || botSentIds.has(msgId) || processedInboundIds.has(msgId)) continue;
-
-      const remoteJid = msg.key?.remoteJid || '';
-      const remotePhone = normalizePhone(remoteJid);
-      const remoteAltPhone = normalizePhone(msg.key?.remoteJidAlt);
-
-      const text = extractText(msg);
-      if (!text) continue;
-
-      const ctx = msg.message?.extendedTextMessage?.contextInfo;
-      const quotedId = ctx?.stanzaId;
-      const quotedText = ctx?.quotedMessage ? extractText({ message: ctx.quotedMessage }) : '';
-      const quotedTagMatch = quotedText.match(/\[Web #([A-Za-z0-9_-]+)\]/i);
-      const prefixTagMatch = text.match(/^#([A-Za-z0-9_-]+)\s+([\s\S]+)$/);
-
-      const isKnownSessionReply = Boolean(
-        (quotedId && waMsgToSession.has(quotedId)) ||
-          (quotedTagMatch && activeSessions.has(quotedTagMatch[1])) ||
-          (prefixTagMatch && activeSessions.has(prefixTagMatch[1]))
-      );
-
-      const isAgentChat =
-        remotePhone === AGENT_NUMBER ||
-        remoteAltPhone === AGENT_NUMBER ||
-        (myPhone && remotePhone === myPhone) ||
-        (myLid && remotePhone === myLid) ||
-        (discoveredAgentLid && remoteJid === discoveredAgentLid) ||
-        (msg.key?.fromMe && isKnownSessionReply);
-
-      if (msg.key?.fromMe && isKnownSessionReply && remoteJid.endsWith('@lid')) {
-        discoveredAgentLid = remoteJid;
-      }
-
-      console.log('WA upsert:', {
-        type,
-        msgId,
-        fromMe: msg.key?.fromMe,
-        remoteJid,
-        isKnownSessionReply,
-        isAgentChat: Boolean(isAgentChat),
-      });
-
-      if (!isAgentChat) continue;
-
-      processedInboundIds.add(msgId);
-
-      // 1) Quoted stanzaId lookup
-      let targetSession = quotedId ? waMsgToSession.get(quotedId) : null;
-      let cleanText = text;
-
-      // 2) Fallback: extract [Web #XXXX] from quoted message text if present
-      if (!targetSession && quotedTagMatch) {
-        targetSession = quotedTagMatch[1];
-      }
-
-      // 3) Fallback: #XXXX prefix in reply text
-      if (!targetSession && prefixTagMatch) {
-        targetSession = prefixTagMatch[1];
-        cleanText = prefixTagMatch[2].trim();
-      }
-
-      // 4) Fallback: last active session
-      if (!targetSession) {
-        targetSession = lastSessionId;
-      }
-
-      console.log('Routing WA reply ->', { targetSession, hasSession: activeSessions.has(targetSession) });
-
-      if (targetSession && activeSessions.has(targetSession)) {
-        io.to(`session:${targetSession}`).emit('agent_reply', {
-          text: cleanText,
-          timestamp: Date.now(),
-        });
-      }
-    }
-  });
-}
-
 io.on('connection', (socket) => {
   socket.on('join_session', async ({ sessionId, context }) => {
     if (!sessionId || typeof sessionId !== 'string') return;
@@ -267,17 +180,17 @@ io.on('connection', (socket) => {
     activeSessions.set(sessionId, { joinedAt: Date.now() });
     lastSessionId = sessionId;
 
-    socket.emit('bridge_status', { connected: waConnected });
+    socket.emit('bridge_status', { connected: Boolean(agentChatId) });
 
-    if (isNew && waConnected && sock && context) {
+    if (isNew && agentChatId && context) {
       try {
-        const intro = `🔔 *[Web #${sessionId}]* Nuevo cliente solicita asesor humano.\nResumen previo:\n${String(context).slice(0, 600)}\n\n_(Responde citando este mensaje para contestar en la web)_`;
-        const sent = await sendWhatsAppText(getAgentJid(), intro);
-        if (sent?.key?.id) {
-          waMsgToSession.set(sent.key.id, sessionId);
+        const intro = `🔔 <b>[Web #${escapeHtml(sessionId)}]</b> Nuevo cliente solicita asesor humano.\n\n<i>Resumen previo:</i>\n${escapeHtml(String(context).slice(0, 600))}\n\n<i>(Responde citando este mensaje para contestar en la web)</i>`;
+        const sent = await sendToAgent(intro);
+        if (sent?.message_id) {
+          tgMsgToSession.set(sent.message_id, sessionId);
         }
       } catch (err) {
-        console.error('Error sending intro to WhatsApp:', err);
+        console.error('Error sending intro to Telegram:', err);
       }
     }
   });
@@ -286,21 +199,21 @@ io.on('connection', (socket) => {
     if (!sessionId || !text || typeof text !== 'string') return;
     lastSessionId = sessionId;
 
-    if (!waConnected || !sock) {
+    if (!agentChatId) {
       socket.emit('bridge_error', {
-        message: 'El puente de WhatsApp no está conectado en este momento.',
+        message: 'El asesor aún no ha vinculado Telegram.',
       });
       return;
     }
 
     try {
-      const payload = `💬 *[Web #${sessionId}]:*\n${text.trim()}`;
-      const sent = await sendWhatsAppText(getAgentJid(), payload);
-      if (sent?.key?.id) {
-        waMsgToSession.set(sent.key.id, sessionId);
+      const payload = `💬 <b>[Web #${escapeHtml(sessionId)}]</b>\n${escapeHtml(text.trim())}`;
+      const sent = await sendToAgent(payload);
+      if (sent?.message_id) {
+        tgMsgToSession.set(sent.message_id, sessionId);
       }
     } catch (err) {
-      console.error('Error forwarding message to WhatsApp:', err);
+      console.error('Error forwarding message to Telegram:', err);
       socket.emit('bridge_error', {
         message: 'No se pudo entregar el mensaje al asesor.',
       });
@@ -311,72 +224,17 @@ io.on('connection', (socket) => {
 app.get('/health', (_req, res) => {
   res.json({
     ok: true,
-    waState,
-    whatsappConnected: waConnected,
+    mode: 'telegram',
+    telegramConnected: Boolean(agentChatId),
     activeSessions: activeSessions.size,
-    lastCloseReason,
   });
 });
 
-app.get('/qr', async (req, res) => {
-  if (req.query.token !== ADMIN_TOKEN) {
-    return res.status(401).send('Unauthorized: invalid token');
-  }
-
-  if (req.query.reset === '1') {
-    try {
-      sock?.ws?.close?.();
-    } catch {}
-    fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-    fs.mkdirSync(AUTH_DIR, { recursive: true });
-    latestQr = null;
-    waConnected = false;
-    waState = 'resetting';
-    startWhatsApp().catch((err) => {
-      waState = `error: ${err?.message || err}`;
-    });
-    return res.redirect(`/qr?token=${encodeURIComponent(ADMIN_TOKEN)}`);
-  }
-
-  if (waConnected) {
-    return res.send(`<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:40px">
-      <h2>✅ WhatsApp conectado en ConectaT Bridge</h2>
-      <p>Sesiones web activas: ${activeSessions.size}</p>
-    </body></html>`);
-  }
-
-  if (!latestQr && !['loading_auth', 'connecting_socket', 'reconnecting', 'connected'].includes(waState)) {
-    startWhatsApp().catch((err) => {
-      waState = `error: ${err?.message || err}`;
-    });
-  }
-
-  if (!latestQr) {
-    return res.send(`<!doctype html><html><head><meta http-equiv="refresh" content="3"></head>
-      <body style="font-family:sans-serif;text-align:center;padding:40px">
-      <h3>⏳ Generando código QR de WhatsApp...</h3>
-      <p>Estado: <code>${waState}</code> ${lastCloseReason ? `(${lastCloseReason})` : ''}</p>
-      <p>Esta página se actualiza automáticamente cada 3 segundos.</p>
-      <p><a href="/qr?token=${encodeURIComponent(ADMIN_TOKEN)}&reset=1">🔄 Forzar nuevo QR</a></p>
-    </body></html>`);
-  }
-
-  const dataUrl = await QRCode.toDataURL(latestQr, { width: 320, margin: 2 });
-  return res.send(`<!doctype html><html><head><meta http-equiv="refresh" content="20"></head>
-    <body style="font-family:sans-serif;text-align:center;padding:40px">
-      <h2>📱 Escanea este QR con tu WhatsApp</h2>
-      <p>WhatsApp → Dispositivos vinculados → Vincular un dispositivo</p>
-      <img src="${dataUrl}" alt="WhatsApp QR" style="border:1px solid #ddd;border-radius:12px" />
-      <p style="margin-top:16px"><a href="/qr?token=${encodeURIComponent(ADMIN_TOKEN)}&reset=1">🔄 Generar nuevo QR</a></p>
-    </body></html>`);
-});
-
 server.listen(PORT, () => {
-  console.log(`ConectaT WhatsApp Bridge listening on port ${PORT}`);
-  const credsPath = path.join(AUTH_DIR, 'creds.json');
-  if (fs.existsSync(credsPath)) {
-    startWhatsApp().catch((err) => console.error('Failed to start WhatsApp:', err));
+  console.log(`ConectaT Telegram Bridge listening on port ${PORT}`);
+  if (TELEGRAM_BOT_TOKEN) {
+    pollTelegram();
   } else {
-    waState = 'waiting_for_qr_open';
+    console.warn('TELEGRAM_BOT_TOKEN is not set.');
   }
 });
