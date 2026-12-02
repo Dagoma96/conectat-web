@@ -1,7 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { FaTimes, FaWrench, FaMobileAlt, FaHeadset, FaUserTie, FaPaperPlane, FaUndo } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
+import { io, type Socket } from "socket.io-client";
 import { CONTACT_INFO } from '../data/constants';
+
+const WA_BRIDGE_URL =
+  import.meta.env.VITE_WA_BRIDGE_URL || 'https://conectat-wa-bridge.azurewebsites.net';
 
 type Message = {
   id: number;
@@ -21,10 +25,16 @@ const ChatBot = () => {
   const [showOptions, setShowOptions] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>([]);
+  const [humanMode, setHumanMode] = useState(false);
+  const [bridgeConnected, setBridgeConnected] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const socketRef = useRef<Socket | null>(null);
+  const sessionIdRef = useRef<string>(
+    `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+  );
 
   const toggleChatbot = () => {
     setIsOpen((prev) => !prev);
@@ -49,7 +59,19 @@ const ChatBot = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, showOptions, isLoading]);
 
+  // Limpiar socket al desmontar
+  useEffect(() => {
+    return () => {
+      socketRef.current?.disconnect();
+    };
+  }, []);
+
   const resetChat = () => {
+    socketRef.current?.disconnect();
+    socketRef.current = null;
+    sessionIdRef.current = `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    setHumanMode(false);
+    setBridgeConnected(false);
     setMessages([
       {
         id: Date.now(),
@@ -61,6 +83,99 @@ const ChatBot = () => {
     setInputValue("");
     setChatHistory([]);
     setIsLoading(false);
+  };
+
+  const connectToHumanAgent = () => {
+    if (humanMode && bridgeConnected) return;
+    setIsLoading(true);
+    setShowOptions(false);
+
+    socketRef.current?.disconnect();
+    const socket = io(WA_BRIDGE_URL, {
+      transports: ['websocket', 'polling'],
+      timeout: 8000,
+    });
+    socketRef.current = socket;
+
+    const context = messages
+      .slice(-6)
+      .map((m) => `${m.type === 'user' ? 'Cliente' : 'Áron'}: ${m.text}`)
+      .join('\n');
+
+    let settled = false;
+
+    socket.on('connect', () => {
+      socket.emit('join_session', {
+        sessionId: sessionIdRef.current,
+        context,
+      });
+    });
+
+    socket.on('bridge_status', ({ connected }: { connected: boolean }) => {
+      if (settled) return;
+      settled = true;
+      setIsLoading(false);
+
+      if (connected) {
+        setHumanMode(true);
+        setBridgeConnected(true);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: `¡Conectado con un asesor humano de ConectaT! 🙋‍♂️ (Sesión #${sessionIdRef.current})\nEscribe tu consulta aquí y te responderemos en tiempo real.`,
+          },
+        ]);
+      } else {
+        socket.disconnect();
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: `En este momento nuestros asesores en línea están ocupados. Puedes escribirnos directo por WhatsApp aquí: ${CONTACT_INFO.whatsappLink}`,
+          },
+        ]);
+      }
+    });
+
+    socket.on('agent_reply', ({ text }: { text: string }) => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + Math.random(),
+          type: 'bot',
+          text,
+        },
+      ]);
+    });
+
+    socket.on('bridge_error', ({ message }: { message: string }) => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + Math.random(),
+          type: 'bot',
+          text: `${message} También puedes escribirnos por WhatsApp: ${CONTACT_INFO.whatsappLink}`,
+        },
+      ]);
+    });
+
+    socket.on('connect_error', () => {
+      if (settled) return;
+      settled = true;
+      setIsLoading(false);
+      socket.disconnect();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          type: 'bot',
+          text: `No pude conectar el chat en vivo ahora mismo. 😅 Puedes hablar directo con un asesor aquí: ${CONTACT_INFO.whatsappLink}`,
+        },
+      ]);
+    });
   };
 
   const sendToAI = async (userMessage: string) => {
@@ -116,16 +231,7 @@ const ChatBot = () => {
     setShowOptions(false);
 
     if (id === 4) {
-      // Redirección directa para "Hablar con un asesor"
-      setTimeout(() => {
-        const url = `${CONTACT_INFO.whatsappLink}?text=${encodeURIComponent("Hola, quisiera hablar con un asesor.")}`;
-        window.open(url, "_blank");
-      }, 1000);
-      setMessages(prev => [...prev, {
-        id: Date.now() + 1,
-        type: 'bot',
-        text: "¡Te estoy redirigiendo a WhatsApp para que hables con un asesor! 📱",
-      }]);
+      connectToHumanAgent();
     } else {
       // Enviar a la IA
       sendToAI(label);
@@ -140,6 +246,14 @@ const ChatBot = () => {
     setMessages(prev => [...prev, { id: Date.now(), type: 'user' as const, text: userText }]);
     setInputValue("");
     setShowOptions(false);
+
+    if (humanMode && bridgeConnected && socketRef.current) {
+      socketRef.current.emit('client_message', {
+        sessionId: sessionIdRef.current,
+        text: userText,
+      });
+      return;
+    }
 
     // Enviar a la IA
     sendToAI(userText);
@@ -191,8 +305,12 @@ const ChatBot = () => {
                   <span className="absolute bottom-0 right-0 w-3 h-3 bg-green-400 border-2 border-teal-600 rounded-full"></span>
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-lg leading-tight">Áron</h3>
-                  <p className="text-teal-100 text-xs">Asistente Virtual • En línea</p>
+                  <h3 className="font-bold text-white text-lg leading-tight">
+                    {humanMode ? 'Asesor ConectaT' : 'Áron'}
+                  </h3>
+                  <p className="text-teal-100 text-xs">
+                    {humanMode ? 'Chat en vivo • Conectado' : 'Asistente Virtual • En línea'}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center space-x-1">
@@ -282,6 +400,20 @@ const ChatBot = () => {
 
               <div ref={messagesEndRef} />
             </div>
+
+            {/* Botón rápido para pasar a asesor humano en vivo */}
+            {!humanMode && !showOptions && !isLoading && (
+              <div className="px-3 py-1.5 bg-teal-50 border-t border-teal-100 flex items-center justify-between">
+                <span className="text-xs text-teal-800">¿Prefieres atención humana aquí?</span>
+                <button
+                  type="button"
+                  onClick={connectToHumanAgent}
+                  className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
+                >
+                  Hablar con asesor
+                </button>
+              </div>
+            )}
 
             {/* Input Area */}
             <form onSubmit={handleSendMessage} className="p-3 bg-gray-100 border-t border-gray-200 flex items-center gap-2">
