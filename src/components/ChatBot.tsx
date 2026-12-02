@@ -252,6 +252,10 @@ const ChatBot = () => {
         type: 'bot',
         text: aiReply,
       }]);
+
+      if (data.transferToHuman) {
+        connectToHumanAgent();
+      }
     } catch (error) {
       console.error('Error calling AI:', error);
       setMessages(prev => [...prev, {
@@ -262,25 +266,6 @@ const ChatBot = () => {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const returnToBotMode = () => {
-    if (socketRef.current) {
-      socketRef.current.emit('close_session', { sessionId: sessionIdRef.current });
-      socketRef.current.disconnect();
-      socketRef.current = null;
-    }
-    sessionIdRef.current = `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    setHumanMode(false);
-    setBridgeConnected(false);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: Date.now() + Math.random(),
-        type: 'bot',
-        text: 'Has vuelto a conversar con Áron (Asistente Virtual). 👋 ¿En qué más te puedo ayudar?',
-      },
-    ]);
   };
 
   const handleSaveLead = async (e: React.FormEvent) => {
@@ -410,7 +395,7 @@ const ChatBot = () => {
                 </div>
               </div>
               <div className="flex items-center space-x-1">
-                {!showOptions && (
+                {!showOptions && !humanMode && (
                   <button
                     onClick={resetChat}
                     className="text-teal-100 hover:text-white transition p-2 hover:bg-teal-700 rounded-full"
@@ -547,32 +532,6 @@ const ChatBot = () => {
 
               <div ref={messagesEndRef} />
             </div>
-
-            {/* Botón rápido para pasar a asesor humano o volver a Áron */}
-            {!humanMode && !showOptions && !isLoading && (
-              <div className="px-3 py-1.5 bg-teal-50 border-t border-teal-100 flex items-center justify-between">
-                <span className="text-xs text-teal-800">¿Prefieres atención humana aquí?</span>
-                <button
-                  type="button"
-                  onClick={connectToHumanAgent}
-                  className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
-                >
-                  Hablar con asesor
-                </button>
-              </div>
-            )}
-            {humanMode && (
-              <div className="px-3 py-1.5 bg-amber-50 border-t border-amber-100 flex items-center justify-between">
-                <span className="text-xs text-amber-800">En vivo con un asesor</span>
-                <button
-                  type="button"
-                  onClick={returnToBotMode}
-                  className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline"
-                >
-                  Volver con Áron (IA)
-                </button>
-              </div>
-            )}
 
             {/* Input Area */}
             <form onSubmit={handleSendMessage} className="p-3 bg-gray-100 border-t border-gray-200 flex items-center gap-2">

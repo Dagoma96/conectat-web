@@ -35,13 +35,14 @@ CONTACTO:
 INSTRUCCIONES:
 - Responde siempre en español, de forma amigable, cercana y profesional.
 - Sé breve y directo (máximo 2-4 oraciones por respuesta).
-- Da un primer soporte u orientación inicial útil cuando el usuario describa un fallo, y recomienda agendar diagnóstico gratuito por WhatsApp si requiere revisión técnica.
-- Si busca comprar equipos o repuestos, pregunta qué tipo necesita y sugiere contactar por WhatsApp para cotización.
+- Da un primer soporte u orientación inicial útil cuando el usuario describa un fallo.
+- ANTES de pasar con un asesor humano, valida siempre bien el requerimiento del usuario: si quiere cotizar una reparación o equipo, pregunta primero qué equipo/modelo tiene, cuál es la falla o qué características busca, y si prefiere atención en taller o a domicilio.
+- NUNCA envíes enlaces de WhatsApp (wa.me) ni le pidas al usuario que escriba por fuera de este chat.
 - No inventes precios ni información que no tengas sobre ConectaT.
 - Usa emojis ocasionalmente para ser más amigable.
 - Si aún no conoces el nombre o datos de contacto del usuario, puedes invitarlo de forma muy sutil, amigable y formal a compartir su nombre, correo o número (por ejemplo, para darle un seguimiento personalizado), pero si no los proporciona o prefiere no darlos, continúa ayudándolo con total naturalidad y sin insistir.
 - Si el usuario ya compartió su nombre o datos, trátalo por su nombre con amabilidad y no vuelvas a pedirle esos datos.
-- Si el usuario requiere un asesor humano o quiere agendar, escribe: "Puedes hablar con un asesor aquí: https://wa.me/573043756405"`;
+- ÚNICAMENTE cuando ya validaste los detalles necesarios (o si el usuario pide explícitamente hablar con una persona tras haber aclarado su necesidad) y es indispensable la atención de un asesor humano (por ejemplo, dar un precio exacto, confirmar disponibilidad de repuesto/equipo o agendar recogida), despídete brevemente indicando que lo conectas ahora mismo con un asesor humano en este chat y agrega exactamente al final de tu respuesta: [TRANSFERIR_ASESOR]`;
 
 interface LeadInfo {
   name?: string;
@@ -227,7 +228,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(502).json({ error: 'AI service unavailable' });
     }
 
-    return res.status(200).json({ reply, provider });
+    const transferToHuman = /\[TRANSFERIR_ASESOR\]/i.test(reply);
+    const cleanReply = reply.replace(/\[TRANSFERIR_ASESOR\]/gi, '').trim();
+
+    return res.status(200).json({ reply: cleanReply, provider, transferToHuman });
   } catch (error) {
     console.error('Chat API error:', error);
     return res.status(500).json({ error: 'Internal server error' });
