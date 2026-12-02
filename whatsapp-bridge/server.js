@@ -7,6 +7,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import QRCode from 'qrcode';
 import pino from 'pino';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
@@ -40,6 +41,7 @@ let sock = null;
 let waConnected = false;
 let latestQr = null;
 let lastSessionId = null;
+let lastCloseReason = null;
 
 /** Maps WhatsApp message ID -> web sessionId */
 const waMsgToSession = new Map();
@@ -77,7 +79,7 @@ async function startWhatsApp() {
     auth: state,
     logger: pino({ level: 'warn' }),
     printQRInTerminal: false,
-    browser: ['ConectaT Bridge', 'Chrome', '1.0.0'],
+    browser: Browsers.ubuntu('Chrome'),
   });
 
   sock.ev.on('creds.update', saveCreds);
@@ -92,13 +94,16 @@ async function startWhatsApp() {
     if (connection === 'open') {
       waConnected = true;
       latestQr = null;
+      lastCloseReason = null;
       console.log('WhatsApp connected successfully.');
     }
     if (connection === 'close') {
       waConnected = false;
       const statusCode = lastDisconnect?.error?.output?.statusCode;
+      const errMsg = lastDisconnect?.error?.message || 'unknown';
+      lastCloseReason = `${statusCode || 'none'}: ${errMsg}`;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-      console.warn('WhatsApp connection closed. statusCode=', statusCode, 'reconnect=', shouldReconnect);
+      console.warn('WhatsApp connection closed.', lastCloseReason, 'reconnect=', shouldReconnect);
       if (shouldReconnect) {
         setTimeout(startWhatsApp, 4000);
       } else {
@@ -205,6 +210,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     whatsappConnected: waConnected,
     activeSessions: activeSessions.size,
+    lastCloseReason,
   });
 });
 
