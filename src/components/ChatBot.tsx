@@ -40,6 +40,8 @@ const ChatBot = () => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const lastBotMsgRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const socketRef = useRef<Socket | null>(null);
   const sessionIdRef = useRef<string>(
     `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`
@@ -63,10 +65,26 @@ const ChatBot = () => {
     }
   }, [isOpen, messages.length]);
 
-  // Scroll al fondo
+  // Scroll inteligente: al inicio del mensaje si respondió el bot/asesor, al fondo si escribió el usuario o está cargando
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, showOptions, isLoading]);
+    if (isLoading) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg?.type === 'bot' && messages.length > 1) {
+      lastBotMsgRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, showOptions, isLoading, leadHandled]);
+
+  // Mantener el cursor listo en la barra de respuesta cuando responde el bot o asesor
+  useEffect(() => {
+    if (isOpen && !isLoading) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [isOpen, isLoading, messages.length]);
 
   // Limpiar socket al desmontar
   useEffect(() => {
@@ -308,8 +326,8 @@ const ChatBot = () => {
           id: Date.now() + Math.random(),
           type: 'bot',
           text: name.trim()
-            ? `¡Mucho gusto, ${name.trim()}! 😊 Gracias por compartir tus datos, quedamos atentos a tu respuesta.`
-            : '¡Gracias por compartir tus datos! 😊 Quedamos atentos a tu respuesta.',
+            ? `¡Mucho gusto, ${name.trim()}! 😊 Gracias por compartir tus datos. Cuéntame, ¿en qué te puedo ayudar hoy?`
+            : '¡Gracias por compartir tus datos! 😊 Cuéntame, ¿en qué te puedo ayudar hoy?',
         },
       ]);
     }
@@ -427,8 +445,16 @@ const ChatBot = () => {
 
             {/* Chat Body */}
             <div className="bg-gray-50 p-4 h-[350px] overflow-y-auto flex flex-col gap-4">
-              {messages.map((msg) => (
-                <div key={msg.id} className={`flex gap-3 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}>
+              {messages.map((msg, idx) => {
+                const isLastBotMsg =
+                  msg.type === 'bot' &&
+                  idx === messages.map((m) => m.type).lastIndexOf('bot');
+                return (
+                <div
+                  key={msg.id}
+                  ref={isLastBotMsg ? lastBotMsgRef : undefined}
+                  className={`flex gap-3 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
                   {msg.type === 'bot' && (
                     <img src="/aron.jpg" alt="Áron" className="w-8 h-8 rounded-full object-cover mt-1 flex-shrink-0" />
                   )}
@@ -455,7 +481,8 @@ const ChatBot = () => {
                     </p>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {/* Typing indicator */}
               {isLoading && (
@@ -489,14 +516,14 @@ const ChatBot = () => {
                 </div>
               )}
 
-              {/* Formulario sutil opcional de contacto */}
-              {!showOptions && !leadHandled && !humanMode && messages.length >= 2 && (
+              {/* Formulario sutil opcional al inicio de la conversación */}
+              {!leadHandled && !humanMode && messages.length >= 1 && (
                 <form
                   onSubmit={handleSaveLead}
                   className="bg-white border border-teal-100 rounded-2xl p-3 shadow-sm space-y-2 ml-11"
                 >
                   <p className="text-xs text-gray-600 leading-snug">
-                    Si gustas, compárteme tus datos para darte un seguimiento más cercano <span className="text-gray-400">(opcional)</span>:
+                    Si gustas, déjame tus datos para una atención más personalizada <span className="text-gray-400">(opcional)</span>:
                   </p>
                   <input
                     type="text"
@@ -546,6 +573,7 @@ const ChatBot = () => {
             {/* Input Area */}
             <form onSubmit={handleSendMessage} className="p-3 bg-gray-100 border-t border-gray-200 flex items-center gap-2">
               <input
+                ref={inputRef}
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
