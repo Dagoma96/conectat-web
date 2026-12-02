@@ -52,6 +52,8 @@ let reconnectTimer = null;
 const waMsgToSession = new Map();
 /** Tracks message IDs sent by this bridge to avoid self-chat echo loops */
 const botSentIds = new Set();
+/** Deduplicate inbound WhatsApp message IDs */
+const processedInboundIds = new Set();
 /** Active web sessions metadata */
 const activeSessions = new Map();
 
@@ -148,23 +150,52 @@ async function startWhatsApp() {
   });
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (type !== 'notify' && type !== 'append') return;
+
+    const myPhone = normalizePhone(sock.user?.id);
+    const myLid = normalizePhone(sock.user?.lid);
 
     for (const msg of messages) {
       const msgId = msg.key?.id;
-      if (!msgId || botSentIds.has(msgId)) continue;
+      if (!msgId || botSentIds.has(msgId) || processedInboundIds.has(msgId)) continue;
 
       const remotePhone = normalizePhone(msg.key?.remoteJid);
-      if (remotePhone !== AGENT_NUMBER) continue;
+      const remoteAltPhone = normalizePhone(msg.key?.remoteJidAlt);
+      const isAgentChat =
+        remotePhone === AGENT_NUMBER ||
+        remoteAltPhone === AGENT_NUMBER ||
+        (myPhone && remotePhone === myPhone) ||
+        (myLid && remotePhone === myLid);
+
+      console.log('WA upsert:', {
+        type,
+        msgId,
+        fromMe: msg.key?.fromMe,
+        remoteJid: msg.key?.remoteJid,
+        isAgentChat,
+      });
+
+      if (!isAgentChat) continue;
 
       const text = extractText(msg);
       if (!text) continue;
 
-      // Determine target web session: quoted message -> #ID prefix -> last active session
-      const quotedId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
+      processedInboundIds.add(msgId);
+
+      // 1) Quoted stanzaId lookup
+      const ctx = msg.message?.extendedTextMessage?.contextInfo;
+      const quotedId = ctx?.stanzaId;
       let targetSession = quotedId ? waMsgToSession.get(quotedId) : null;
       let cleanText = text;
 
+      // 2) Fallback: extract [Web #XXXX] from quoted message text if present
+      if (!targetSession && ctx?.quotedMessage) {
+        const quotedText = extractText({ message: ctx.quotedMessage });
+        const qMatch = quotedText.match(/\[Web #([A-Za-z0-9_-]+)\]/i);
+        if (qMatch) targetSession = qMatch[1];
+      }
+
+      // 3) Fallback: #XXXX prefix in reply text
       if (!targetSession) {
         const tagMatch = text.match(/^#([A-Za-z0-9_-]+)\s+([\s\S]+)$/);
         if (tagMatch) {
@@ -173,9 +204,12 @@ async function startWhatsApp() {
         }
       }
 
+      // 4) Fallback: last active session
       if (!targetSession) {
         targetSession = lastSessionId;
       }
+
+      console.log('Routing WA reply ->', { targetSession, hasSession: activeSessions.has(targetSession) });
 
       if (targetSession && activeSessions.has(targetSession)) {
         io.to(`session:${targetSession}`).emit('agent_reply', {
