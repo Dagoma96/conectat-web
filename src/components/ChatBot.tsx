@@ -94,7 +94,7 @@ const ChatBot = () => {
     setIsLoading(false);
   };
 
-  const connectToHumanAgent = () => {
+  const connectToHumanAgent = (overrideHistory?: ChatHistoryMessage[]) => {
     if (humanMode && bridgeConnected) return;
     setIsLoading(true);
     setShowOptions(false);
@@ -114,10 +114,15 @@ const ChatBot = () => {
       .filter(Boolean)
       .join(' | ');
 
-    const historyContext = messages
-      .slice(-12)
-      .map((m) => `${m.type === 'user' ? 'Cliente' : 'Áron'}: ${m.text}`)
-      .join('\n');
+    const historyContext = overrideHistory
+      ? overrideHistory
+          .slice(-12)
+          .map((m) => `${m.role === 'user' ? 'Cliente' : 'Áron'}: ${m.content}`)
+          .join('\n')
+      : messages
+          .slice(-12)
+          .map((m) => `${m.type === 'user' ? 'Cliente' : 'Áron'}: ${m.text}`)
+          .join('\n');
 
     const context = leadSummary ? `Datos: ${leadSummary}\n${historyContext}` : historyContext;
 
@@ -138,7 +143,7 @@ const ChatBot = () => {
       if (connected) {
         setHumanMode(true);
         setBridgeConnected(true);
-        const hasPriorContext = messages.length > 1;
+        const hasPriorContext = overrideHistory ? overrideHistory.length > 0 : messages.length > 1;
         setMessages((prev) => [
           ...prev,
           {
@@ -243,11 +248,13 @@ const ChatBot = () => {
       const data = await response.json();
       const aiReply = data.reply || "Lo siento, no pude procesar tu mensaje. ¿Puedes intentarlo de nuevo?";
 
-      // Actualizar historial
-      setChatHistory([
+      const nextHistory: ChatHistoryMessage[] = [
         ...updatedHistory,
         { role: 'assistant', content: aiReply },
-      ]);
+      ];
+
+      // Actualizar historial
+      setChatHistory(nextHistory);
 
       // Mostrar respuesta del bot
       setMessages(prev => [...prev, {
@@ -257,7 +264,7 @@ const ChatBot = () => {
       }]);
 
       if (data.transferToHuman) {
-        connectToHumanAgent();
+        connectToHumanAgent(nextHistory);
       }
     } catch (error) {
       console.error('Error calling AI:', error);
