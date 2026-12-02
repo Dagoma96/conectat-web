@@ -151,6 +151,24 @@ const ChatBot = () => {
       ]);
     });
 
+    socket.on('session_closed', ({ message }: { message?: string }) => {
+      socket.disconnect();
+      socketRef.current = null;
+      sessionIdRef.current = `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      setHumanMode(false);
+      setBridgeConnected(false);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + Math.random(),
+          type: 'bot',
+          text:
+            message ||
+            'La atención con el asesor humano ha finalizado. 👋 Ahora sigues conversando con Áron (Asistente Virtual).',
+        },
+      ]);
+    });
+
     socket.on('bridge_error', ({ message }: { message: string }) => {
       setMessages((prev) => [
         ...prev,
@@ -222,6 +240,25 @@ const ChatBot = () => {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const returnToBotMode = () => {
+    if (socketRef.current) {
+      socketRef.current.emit('close_session', { sessionId: sessionIdRef.current });
+      socketRef.current.disconnect();
+      socketRef.current = null;
+    }
+    sessionIdRef.current = `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    setHumanMode(false);
+    setBridgeConnected(false);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: Date.now() + Math.random(),
+        type: 'bot',
+        text: 'Has vuelto a conversar con Áron (Asistente Virtual). 👋 ¿En qué más te puedo ayudar?',
+      },
+    ]);
   };
 
   const handleOptionClick = (id: number, label: string) => {
@@ -401,7 +438,7 @@ const ChatBot = () => {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Botón rápido para pasar a asesor humano en vivo */}
+            {/* Botón rápido para pasar a asesor humano o volver a Áron */}
             {!humanMode && !showOptions && !isLoading && (
               <div className="px-3 py-1.5 bg-teal-50 border-t border-teal-100 flex items-center justify-between">
                 <span className="text-xs text-teal-800">¿Prefieres atención humana aquí?</span>
@@ -411,6 +448,18 @@ const ChatBot = () => {
                   className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
                 >
                   Hablar con asesor
+                </button>
+              </div>
+            )}
+            {humanMode && (
+              <div className="px-3 py-1.5 bg-amber-50 border-t border-amber-100 flex items-center justify-between">
+                <span className="text-xs text-amber-800">En vivo con un asesor</span>
+                <button
+                  type="button"
+                  onClick={returnToBotMode}
+                  className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline"
+                >
+                  Volver con Áron (IA)
                 </button>
               </div>
             )}

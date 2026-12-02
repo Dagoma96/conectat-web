@@ -139,10 +139,22 @@ async function pollTelegram() {
         }
 
         if (targetSession && activeSessions.has(targetSession)) {
-          io.to(`session:${targetSession}`).emit('agent_reply', {
-            text: cleanText,
-            timestamp: Date.now(),
-          });
+          if (/^\/(cerrar|fin|bot)$/i.test(cleanText)) {
+            io.to(`session:${targetSession}`).emit('session_closed', {
+              message:
+                'La atención con el asesor humano ha finalizado. 👋 Ahora sigues conversando con Áron (Asistente Virtual).',
+            });
+            activeSessions.delete(targetSession);
+            await tgApi('sendMessage', {
+              chat_id: chatId,
+              text: `✅ Sesión #${targetSession} cerrada. El cliente volvió a modo Áron (IA).`,
+            }).catch(() => {});
+          } else {
+            io.to(`session:${targetSession}`).emit('agent_reply', {
+              text: cleanText,
+              timestamp: Date.now(),
+            });
+          }
         } else {
           await tgApi('sendMessage', {
             chat_id: chatId,
@@ -217,6 +229,14 @@ io.on('connection', (socket) => {
       socket.emit('bridge_error', {
         message: 'No se pudo entregar el mensaje al asesor.',
       });
+    }
+  });
+
+  socket.on('close_session', async ({ sessionId }) => {
+    if (!sessionId || !activeSessions.has(sessionId)) return;
+    activeSessions.delete(sessionId);
+    if (agentChatId) {
+      await sendToAgent(`ℹ️ El cliente finalizó la sesión <b>#${escapeHtml(sessionId)}</b> y volvió con Áron.`).catch(() => {});
     }
   });
 });
