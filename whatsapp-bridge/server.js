@@ -46,6 +46,7 @@ let latestQr = null;
 let lastSessionId = null;
 let lastCloseReason = null;
 let waState = 'starting';
+let reconnectTimer = null;
 
 /** Maps WhatsApp message ID -> web sessionId */
 const waMsgToSession = new Map();
@@ -75,7 +76,11 @@ function normalizePhone(jid) {
 }
 
 async function startWhatsApp() {
-  if (waState === 'loading_auth' || waState === 'connecting_socket') return;
+  if (waState === 'loading_auth' || waState === 'connecting_socket' || waState === 'connected') return;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   waState = 'loading_auth';
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
@@ -97,6 +102,8 @@ async function startWhatsApp() {
     logger: pino({ level: 'warn' }),
     printQRInTerminal: false,
     browser: Browsers.ubuntu('Chrome'),
+    syncFullHistory: false,
+    markOnlineOnConnect: false,
   });
 
   sock.ev.on('creds.update', saveCreds);
@@ -123,15 +130,16 @@ async function startWhatsApp() {
       lastCloseReason = `${statusCode || 'none'}: ${errMsg}`;
       const isQrExpired = statusCode === 408 && errMsg.toLowerCase().includes('qr');
       const shouldReconnect = !isQrExpired && statusCode !== DisconnectReason.loggedOut;
-      waState = isQrExpired ? 'qr_expired' : 'closed';
+      waState = isQrExpired ? 'qr_expired' : shouldReconnect ? 'reconnecting' : 'closed';
       if (isQrExpired) latestQr = null;
       console.warn('WhatsApp connection closed.', lastCloseReason, 'reconnect=', shouldReconnect);
       if (shouldReconnect) {
-        setTimeout(() => {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
           startWhatsApp().catch((e) => {
             waState = `error: ${e?.message || e}`;
           });
-        }, 4000);
+        }, 3000);
       } else if (statusCode === DisconnectReason.loggedOut) {
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
         fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -267,7 +275,7 @@ app.get('/qr', async (req, res) => {
     </body></html>`);
   }
 
-  if (!latestQr && waState !== 'loading_auth' && waState !== 'connecting_socket') {
+  if (!latestQr && !['loading_auth', 'connecting_socket', 'reconnecting', 'connected'].includes(waState)) {
     startWhatsApp().catch((err) => {
       waState = `error: ${err?.message || err}`;
     });
