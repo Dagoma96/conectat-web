@@ -47,6 +47,7 @@ let lastSessionId = null;
 let lastCloseReason = null;
 let waState = 'starting';
 let reconnectTimer = null;
+let discoveredAgentLid = null;
 
 /** Maps WhatsApp message ID -> web sessionId */
 const waMsgToSession = new Map();
@@ -159,49 +160,63 @@ async function startWhatsApp() {
       const msgId = msg.key?.id;
       if (!msgId || botSentIds.has(msgId) || processedInboundIds.has(msgId)) continue;
 
-      const remotePhone = normalizePhone(msg.key?.remoteJid);
+      const remoteJid = msg.key?.remoteJid || '';
+      const remotePhone = normalizePhone(remoteJid);
       const remoteAltPhone = normalizePhone(msg.key?.remoteJidAlt);
+
+      const text = extractText(msg);
+      if (!text) continue;
+
+      const ctx = msg.message?.extendedTextMessage?.contextInfo;
+      const quotedId = ctx?.stanzaId;
+      const quotedText = ctx?.quotedMessage ? extractText({ message: ctx.quotedMessage }) : '';
+      const quotedTagMatch = quotedText.match(/\[Web #([A-Za-z0-9_-]+)\]/i);
+      const prefixTagMatch = text.match(/^#([A-Za-z0-9_-]+)\s+([\s\S]+)$/);
+
+      const isKnownSessionReply = Boolean(
+        (quotedId && waMsgToSession.has(quotedId)) ||
+          (quotedTagMatch && activeSessions.has(quotedTagMatch[1])) ||
+          (prefixTagMatch && activeSessions.has(prefixTagMatch[1]))
+      );
+
       const isAgentChat =
         remotePhone === AGENT_NUMBER ||
         remoteAltPhone === AGENT_NUMBER ||
         (myPhone && remotePhone === myPhone) ||
-        (myLid && remotePhone === myLid);
+        (myLid && remotePhone === myLid) ||
+        (discoveredAgentLid && remoteJid === discoveredAgentLid) ||
+        (msg.key?.fromMe && isKnownSessionReply);
+
+      if (msg.key?.fromMe && isKnownSessionReply && remoteJid.endsWith('@lid')) {
+        discoveredAgentLid = remoteJid;
+      }
 
       console.log('WA upsert:', {
         type,
         msgId,
         fromMe: msg.key?.fromMe,
-        remoteJid: msg.key?.remoteJid,
-        isAgentChat,
+        remoteJid,
+        isKnownSessionReply,
+        isAgentChat: Boolean(isAgentChat),
       });
 
       if (!isAgentChat) continue;
 
-      const text = extractText(msg);
-      if (!text) continue;
-
       processedInboundIds.add(msgId);
 
       // 1) Quoted stanzaId lookup
-      const ctx = msg.message?.extendedTextMessage?.contextInfo;
-      const quotedId = ctx?.stanzaId;
       let targetSession = quotedId ? waMsgToSession.get(quotedId) : null;
       let cleanText = text;
 
       // 2) Fallback: extract [Web #XXXX] from quoted message text if present
-      if (!targetSession && ctx?.quotedMessage) {
-        const quotedText = extractText({ message: ctx.quotedMessage });
-        const qMatch = quotedText.match(/\[Web #([A-Za-z0-9_-]+)\]/i);
-        if (qMatch) targetSession = qMatch[1];
+      if (!targetSession && quotedTagMatch) {
+        targetSession = quotedTagMatch[1];
       }
 
       // 3) Fallback: #XXXX prefix in reply text
-      if (!targetSession) {
-        const tagMatch = text.match(/^#([A-Za-z0-9_-]+)\s+([\s\S]+)$/);
-        if (tagMatch) {
-          targetSession = tagMatch[1];
-          cleanText = tagMatch[2].trim();
-        }
+      if (!targetSession && prefixTagMatch) {
+        targetSession = prefixTagMatch[1];
+        cleanText = prefixTagMatch[2].trim();
       }
 
       // 4) Fallback: last active session
