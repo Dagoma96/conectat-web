@@ -308,8 +308,8 @@ const ChatBot = () => {
           id: Date.now() + Math.random(),
           type: 'bot',
           text: name.trim()
-            ? `¡Mucho gusto, ${name.trim()}! 😊 Gracias por compartir tus datos. ¿En qué más te puedo ayudar?`
-            : '¡Gracias por compartir tus datos! 😊 Seguimos por aquí, ¿en qué más te puedo ayudar?',
+            ? `¡Mucho gusto, ${name.trim()}! 😊 Gracias por compartir tus datos, quedamos atentos a tu respuesta.`
+            : '¡Gracias por compartir tus datos! 😊 Quedamos atentos a tu respuesta.',
         },
       ]);
     }
