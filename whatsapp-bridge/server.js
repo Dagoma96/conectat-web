@@ -57,6 +57,28 @@ const botSentIds = new Set();
 const processedInboundIds = new Set();
 /** Active web sessions metadata */
 const activeSessions = new Map();
+/** Store recent sent messages for Baileys getMessage retry handler */
+const sentMessagesStore = new Map();
+/** Serialize outbound WhatsApp sends to prevent Signal session ratchet races */
+let sendQueue = Promise.resolve();
+
+function sendWhatsAppText(jid, text) {
+  const job = sendQueue.then(async () => {
+    if (!sock || !waConnected) throw new Error('WhatsApp not connected');
+    const sent = await sock.sendMessage(jid, { text });
+    if (sent?.key?.id) {
+      botSentIds.add(sent.key.id);
+      sentMessagesStore.set(sent.key.id, sent);
+      if (sentMessagesStore.size > 200) {
+        const oldestKey = sentMessagesStore.keys().next().value;
+        sentMessagesStore.delete(oldestKey);
+      }
+    }
+    return sent;
+  });
+  sendQueue = job.catch(() => {});
+  return job;
+}
 
 function getAgentJid() {
   return `${AGENT_NUMBER}@s.whatsapp.net`;
@@ -107,6 +129,7 @@ async function startWhatsApp() {
     browser: Browsers.ubuntu('Chrome'),
     syncFullHistory: false,
     markOnlineOnConnect: false,
+    getMessage: async (key) => sentMessagesStore.get(key.id)?.message,
   });
 
   sock.ev.on('creds.update', saveCreds);
@@ -249,9 +272,8 @@ io.on('connection', (socket) => {
     if (isNew && waConnected && sock && context) {
       try {
         const intro = `🔔 *[Web #${sessionId}]* Nuevo cliente solicita asesor humano.\nResumen previo:\n${String(context).slice(0, 600)}\n\n_(Responde citando este mensaje para contestar en la web)_`;
-        const sent = await sock.sendMessage(getAgentJid(), { text: intro });
+        const sent = await sendWhatsAppText(getAgentJid(), intro);
         if (sent?.key?.id) {
-          botSentIds.add(sent.key.id);
           waMsgToSession.set(sent.key.id, sessionId);
         }
       } catch (err) {
@@ -273,9 +295,8 @@ io.on('connection', (socket) => {
 
     try {
       const payload = `💬 *[Web #${sessionId}]:*\n${text.trim()}`;
-      const sent = await sock.sendMessage(getAgentJid(), { text: payload });
+      const sent = await sendWhatsAppText(getAgentJid(), payload);
       if (sent?.key?.id) {
-        botSentIds.add(sent.key.id);
         waMsgToSession.set(sent.key.id, sessionId);
       }
     } catch (err) {
