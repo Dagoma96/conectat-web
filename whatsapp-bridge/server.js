@@ -14,7 +14,7 @@ const makeWASocketFn =
     : typeof baileys.default === 'function'
       ? baileys.default
       : baileys.default?.default;
-const { Browsers, DisconnectReason, useMultiFileAuthState } = baileys;
+const { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } = baileys;
 
 const PORT = Number(process.env.PORT || 8080);
 const AGENT_NUMBER = (process.env.AGENT_WHATSAPP_NUMBER || '573043756405').replace(/\D/g, '');
@@ -79,8 +79,20 @@ async function startWhatsApp() {
   waState = 'loading_auth';
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
+  let version;
+  try {
+    const res = await Promise.race([
+      fetchLatestBaileysVersion(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
+    ]);
+    version = res?.version;
+  } catch (err) {
+    console.warn('fetchLatestBaileysVersion failed, using default:', err?.message);
+  }
+
   waState = 'connecting_socket';
   sock = makeWASocketFn({
+    ...(version ? { version } : {}),
     auth: state,
     logger: pino({ level: 'warn' }),
     printQRInTerminal: false,
