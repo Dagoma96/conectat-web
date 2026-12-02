@@ -42,6 +42,7 @@ let waConnected = false;
 let latestQr = null;
 let lastSessionId = null;
 let lastCloseReason = null;
+let waState = 'starting';
 
 /** Maps WhatsApp message ID -> web sessionId */
 const waMsgToSession = new Map();
@@ -71,11 +72,24 @@ function normalizePhone(jid) {
 }
 
 async function startWhatsApp() {
+  if (waState === 'loading_auth' || waState === 'connecting_socket') return;
+  waState = 'loading_auth';
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
 
+  let version;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetchLatestBaileysVersion({ signal: controller.signal });
+    clearTimeout(timer);
+    version = res.version;
+  } catch (err) {
+    console.warn('fetchLatestBaileysVersion failed, using default:', err?.message);
+  }
+
+  waState = 'connecting_socket';
   sock = makeWASocket({
-    version,
+    ...(version ? { version } : {}),
     auth: state,
     logger: pino({ level: 'warn' }),
     printQRInTerminal: false,
@@ -89,12 +103,14 @@ async function startWhatsApp() {
     if (qr) {
       latestQr = qr;
       waConnected = false;
+      waState = 'qr_ready';
       console.log('New WhatsApp QR generated. Open /qr to scan.');
     }
     if (connection === 'open') {
       waConnected = true;
       latestQr = null;
       lastCloseReason = null;
+      waState = 'connected';
       console.log('WhatsApp connected successfully.');
     }
     if (connection === 'close') {
@@ -102,14 +118,20 @@ async function startWhatsApp() {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const errMsg = lastDisconnect?.error?.message || 'unknown';
       lastCloseReason = `${statusCode || 'none'}: ${errMsg}`;
-      const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+      const isQrExpired = statusCode === 408 && errMsg.toLowerCase().includes('qr');
+      const shouldReconnect = !isQrExpired && statusCode !== DisconnectReason.loggedOut;
+      waState = isQrExpired ? 'qr_expired' : 'closed';
+      if (isQrExpired) latestQr = null;
       console.warn('WhatsApp connection closed.', lastCloseReason, 'reconnect=', shouldReconnect);
       if (shouldReconnect) {
-        setTimeout(startWhatsApp, 4000);
-      } else {
+        setTimeout(() => {
+          startWhatsApp().catch((e) => {
+            waState = `error: ${e?.message || e}`;
+          });
+        }, 4000);
+      } else if (statusCode === DisconnectReason.loggedOut) {
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
         fs.mkdirSync(AUTH_DIR, { recursive: true });
-        setTimeout(startWhatsApp, 2000);
       }
     }
   });
@@ -208,6 +230,7 @@ io.on('connection', (socket) => {
 app.get('/health', (_req, res) => {
   res.json({
     ok: true,
+    waState,
     whatsappConnected: waConnected,
     activeSessions: activeSessions.size,
     lastCloseReason,
@@ -219,6 +242,21 @@ app.get('/qr', async (req, res) => {
     return res.status(401).send('Unauthorized: invalid token');
   }
 
+  if (req.query.reset === '1') {
+    try {
+      sock?.ws?.close?.();
+    } catch {}
+    fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    latestQr = null;
+    waConnected = false;
+    waState = 'resetting';
+    startWhatsApp().catch((err) => {
+      waState = `error: ${err?.message || err}`;
+    });
+    return res.redirect(`/qr?token=${encodeURIComponent(ADMIN_TOKEN)}`);
+  }
+
   if (waConnected) {
     return res.send(`<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:40px">
       <h2>✅ WhatsApp conectado en ConectaT Bridge</h2>
@@ -226,24 +264,38 @@ app.get('/qr', async (req, res) => {
     </body></html>`);
   }
 
+  if (!latestQr && waState !== 'loading_auth' && waState !== 'connecting_socket') {
+    startWhatsApp().catch((err) => {
+      waState = `error: ${err?.message || err}`;
+    });
+  }
+
   if (!latestQr) {
     return res.send(`<!doctype html><html><head><meta http-equiv="refresh" content="3"></head>
       <body style="font-family:sans-serif;text-align:center;padding:40px">
       <h3>⏳ Generando código QR de WhatsApp...</h3>
+      <p>Estado: <code>${waState}</code> ${lastCloseReason ? `(${lastCloseReason})` : ''}</p>
       <p>Esta página se actualiza automáticamente cada 3 segundos.</p>
+      <p><a href="/qr?token=${encodeURIComponent(ADMIN_TOKEN)}&reset=1">🔄 Forzar nuevo QR</a></p>
     </body></html>`);
   }
 
   const dataUrl = await QRCode.toDataURL(latestQr, { width: 320, margin: 2 });
-  return res.send(`<!doctype html><html><head><meta http-equiv="refresh" content="15"></head>
+  return res.send(`<!doctype html><html><head><meta http-equiv="refresh" content="20"></head>
     <body style="font-family:sans-serif;text-align:center;padding:40px">
       <h2>📱 Escanea este QR con tu WhatsApp</h2>
       <p>WhatsApp → Dispositivos vinculados → Vincular un dispositivo</p>
       <img src="${dataUrl}" alt="WhatsApp QR" style="border:1px solid #ddd;border-radius:12px" />
+      <p style="margin-top:16px"><a href="/qr?token=${encodeURIComponent(ADMIN_TOKEN)}&reset=1">🔄 Generar nuevo QR</a></p>
     </body></html>`);
 });
 
 server.listen(PORT, () => {
   console.log(`ConectaT WhatsApp Bridge listening on port ${PORT}`);
-  startWhatsApp().catch((err) => console.error('Failed to start WhatsApp:', err));
+  const credsPath = path.join(AUTH_DIR, 'creds.json');
+  if (fs.existsSync(credsPath)) {
+    startWhatsApp().catch((err) => console.error('Failed to start WhatsApp:', err));
+  } else {
+    waState = 'waiting_for_qr_open';
+  }
 });
