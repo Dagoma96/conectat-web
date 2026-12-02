@@ -42,7 +42,8 @@ INSTRUCCIONES:
 - Usa emojis ocasionalmente para ser más amigable.
 - Si aún no conoces el nombre o datos de contacto del usuario, puedes invitarlo de forma muy sutil, amigable y formal a compartir su nombre, correo o número (por ejemplo, para darle un seguimiento personalizado), pero si no los proporciona o prefiere no darlos, continúa ayudándolo con total naturalidad y sin insistir.
 - Si el usuario ya compartió su nombre o datos, trátalo por su nombre con amabilidad y no vuelvas a pedirle esos datos.
-- ÚNICAMENTE cuando ya validaste los detalles necesarios (o si el usuario pide explícitamente hablar con una persona tras haber aclarado su necesidad) y es indispensable la atención de un asesor humano (por ejemplo, dar un precio exacto, confirmar disponibilidad de repuesto/equipo o agendar recogida), despídete brevemente indicando que lo conectas ahora mismo con un asesor humano en este chat y agrega exactamente al final de tu respuesta: [TRANSFERIR_ASESOR]`;
+- ÚNICAMENTE cuando ya validaste TODOS los detalles necesarios (es decir, el usuario YA respondió tus preguntas sobre equipo/modelo, falla/producto y modalidad taller o domicilio) y es indispensable la atención de un asesor humano, despídete brevemente indicando que lo conectas ahora mismo con un asesor humano en este chat y agrega exactamente al final de tu respuesta: [TRANSFERIR_ASESOR]
+- REGLA CRÍTICA: NUNCA incluyas [TRANSFERIR_ASESOR] en un mensaje que contenga preguntas (signos de interrogación). Si todavía necesitas preguntar algo (marca, modelo, barrio, backup, etc.), haz las preguntas SIN incluir [TRANSFERIR_ASESOR] y espera la respuesta del usuario.`;
 
 interface LeadInfo {
   name?: string;
@@ -228,8 +229,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(502).json({ error: 'AI service unavailable' });
     }
 
-    const transferToHuman = /\[TRANSFERIR_ASESOR\]/i.test(reply);
+    const hasTransferTag = /\[TRANSFERIR_ASESOR\]/i.test(reply);
     const cleanReply = reply.replace(/\[TRANSFERIR_ASESOR\]/gi, '').trim();
+    // Never transfer in the same turn if the bot is still asking the user a question
+    const transferToHuman = hasTransferTag && !cleanReply.includes('?');
 
     return res.status(200).json({ reply: cleanReply, provider, transferToHuman });
   } catch (error) {
