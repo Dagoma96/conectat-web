@@ -164,7 +164,6 @@ const ChatBot = () => {
   const connectToHumanAgent = (overrideHistory?: ChatHistoryMessage[]) => {
     if (humanMode && bridgeConnected) return;
     setIsLoading(true);
-    setShowOptions(false);
 
     socketRef.current?.disconnect();
     const socket = io(WA_BRIDGE_URL, {
