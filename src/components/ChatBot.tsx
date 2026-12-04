@@ -129,8 +129,9 @@ const ChatBot = () => {
 
     socketRef.current?.disconnect();
     const socket = io(WA_BRIDGE_URL, {
-      transports: ['websocket', 'polling'],
-      timeout: 8000,
+      transports: ['polling', 'websocket'],
+      timeout: 15000,
+      reconnectionAttempts: 2,
     });
     socketRef.current = socket;
 
@@ -242,8 +243,11 @@ const ChatBot = () => {
       ]);
     });
 
+    let errorCount = 0;
     socket.on('connect_error', () => {
       if (settled) return;
+      errorCount += 1;
+      if (errorCount < 3) return;
       settled = true;
       setIsLoading(false);
       socket.disconnect();
