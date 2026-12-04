@@ -44,6 +44,8 @@ const ChatBot = () => {
   const lastBotMsgRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const socketRef = useRef<Socket | null>(null);
+  const seenReplyIdsRef = useRef<Set<number>>(new Set());
+  const lastReplyIdRef = useRef<number>(0);
   const sessionIdRef = useRef<string>(
     `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`
   );
@@ -87,9 +89,16 @@ const ChatBot = () => {
     }
   }, [isOpen, isLoading, messages.length]);
 
-  // Limpiar socket al desmontar
+  // Limpiar socket al desmontar y reconectar al volver a la pestaña
   useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && socketRef.current && !socketRef.current.connected) {
+        socketRef.current.connect();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
       socketRef.current?.disconnect();
     };
   }, []);
@@ -152,6 +161,7 @@ const ChatBot = () => {
         sessionId: sessionIdRef.current,
         clientName: leadInfo.name.trim(),
         context,
+        lastReplyId: lastReplyIdRef.current,
       });
     });
 
@@ -187,7 +197,12 @@ const ChatBot = () => {
       }
     });
 
-    socket.on('agent_reply', ({ text }: { text: string }) => {
+    socket.on('agent_reply', ({ id, text }: { id?: number; text: string }) => {
+      if (id) {
+        if (seenReplyIdsRef.current.has(id)) return;
+        seenReplyIdsRef.current.add(id);
+        if (id > lastReplyIdRef.current) lastReplyIdRef.current = id;
+      }
       setMessages((prev) => [
         ...prev,
         {

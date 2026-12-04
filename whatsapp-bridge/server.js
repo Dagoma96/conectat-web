@@ -209,11 +209,14 @@ async function pollTelegram() {
         }
 
         if (targetSession && activeSessions.has(targetSession)) {
+          const sessionMeta = activeSessions.get(targetSession);
           if (/^\/(cerrar|fin|bot)(@\w+)?$/i.test(cleanText)) {
-            io.to(`session:${targetSession}`).emit('session_closed', {
+            const closePayload = {
               message:
                 'La atención con el asesor humano ha finalizado. 👋 Ahora sigues conversando con Áron (Asistente Virtual).',
-            });
+            };
+            sessionMeta.closedPayload = closePayload;
+            io.to(`session:${targetSession}`).emit('session_closed', closePayload);
             activeSessions.delete(targetSession);
             const topicId = sessionToTopic.get(targetSession);
             await tgApi('sendMessage', {
@@ -228,10 +231,14 @@ async function pollTelegram() {
               }).catch(() => {});
             }
           } else {
-            io.to(`session:${targetSession}`).emit('agent_reply', {
+            const replyPayload = {
+              id: msg.message_id,
               text: cleanText,
               timestamp: Date.now(),
-            });
+            };
+            sessionMeta.replies.push(replyPayload);
+            if (sessionMeta.replies.length > 50) sessionMeta.replies.shift();
+            io.to(`session:${targetSession}`).emit('agent_reply', replyPayload);
           }
         } else if (!isGroup || threadId) {
           await tgApi('sendMessage', {
@@ -264,14 +271,30 @@ const io = new SocketIOServer(server, {
 });
 
 io.on('connection', (socket) => {
-  socket.on('join_session', async ({ sessionId, clientName, context }) => {
+  socket.on('join_session', async ({ sessionId, clientName, context, lastReplyId }) => {
     if (!sessionId || typeof sessionId !== 'string') return;
     socket.join(`session:${sessionId}`);
     const isNew = !activeSessions.has(sessionId);
-    activeSessions.set(sessionId, { joinedAt: Date.now(), clientName: clientName || '' });
+    if (isNew) {
+      activeSessions.set(sessionId, {
+        joinedAt: Date.now(),
+        clientName: clientName || '',
+        replies: [],
+      });
+    }
     lastSessionId = sessionId;
 
     socket.emit('bridge_status', { connected: Boolean(groupChatId || agentChatId) });
+
+    // Replay any replies missed while the client tab/phone was momentarily disconnected
+    const sessionMeta = activeSessions.get(sessionId);
+    if (!isNew && sessionMeta?.replies?.length) {
+      for (const r of sessionMeta.replies) {
+        if (!lastReplyId || r.id > lastReplyId) {
+          socket.emit('agent_reply', r);
+        }
+      }
+    }
 
     if (isNew && (groupChatId || agentChatId)) {
       try {
