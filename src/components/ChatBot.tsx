@@ -37,6 +37,7 @@ const ChatBot = () => {
   const [leadHandled, setLeadHandled] = useState(false);
   const [leadSaving, setLeadSaving] = useState(false);
   const [leadError, setLeadError] = useState('');
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -44,6 +45,7 @@ const ChatBot = () => {
   const lastBotMsgRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const socketRef = useRef<Socket | null>(null);
+  const isOpenRef = useRef(isOpen);
   const seenReplyIdsRef = useRef<Set<number>>(new Set());
   const lastReplyIdRef = useRef<number>(0);
   const sessionIdRef = useRef<string>(
@@ -52,6 +54,42 @@ const ChatBot = () => {
 
   const toggleChatbot = () => {
     setIsOpen((prev) => !prev);
+  };
+
+  // Mantener ref de isOpen sincronizada y limpiar no leídos al abrir
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+    if (isOpen) {
+      setUnreadCount(0);
+    }
+  }, [isOpen]);
+
+  const playNotificationSound = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1175, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.22);
+    } catch {
+      // Ignore if browser blocks audio before user gesture
+    }
+  };
+
+  const notifyIfMinimized = () => {
+    if (!isOpenRef.current) {
+      setUnreadCount((c) => c + 1);
+      playNotificationSound();
+    }
   };
 
   // Inicializar chat
@@ -68,19 +106,23 @@ const ChatBot = () => {
     }
   }, [isOpen, messages.length]);
 
-  // Scroll inteligente: al inicio del mensaje si respondió el bot/asesor, al fondo si escribió el usuario o está cargando
+  // Scroll inteligente: al inicio del último mensaje del bot/asesor (incluso al reabrir el chat)
   useEffect(() => {
-    if (isLoading) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-      return;
-    }
-    const lastMsg = messages[messages.length - 1];
-    if (lastMsg?.type === 'bot' && messages.length > 1) {
-      lastBotMsgRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [messages, showOptions, isLoading, leadHandled]);
+    if (!isOpen) return;
+    const timer = setTimeout(() => {
+      if (isLoading) {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        return;
+      }
+      const lastMsg = messages[messages.length - 1];
+      if (lastMsg?.type === 'bot' && messages.length > 1) {
+        lastBotMsgRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [messages, showOptions, isLoading, leadHandled, isOpen]);
 
   // Mantener el cursor listo en la barra de respuesta cuando responde el bot o asesor
   useEffect(() => {
@@ -212,6 +254,7 @@ const ChatBot = () => {
           text,
         },
       ]);
+      notifyIfMinimized();
     });
 
     socket.on('session_closed', ({ message }: { message?: string }) => {
@@ -230,6 +273,7 @@ const ChatBot = () => {
             'La atención con el asesor humano ha finalizado. 👋 Ahora sigues conversando con Áron (Asistente Virtual).',
         },
       ]);
+      notifyIfMinimized();
     });
 
     socket.on('bridge_error', ({ message }: { message: string }) => {
@@ -301,6 +345,7 @@ const ChatBot = () => {
         type: 'bot',
         text: aiReply,
       }]);
+      notifyIfMinimized();
 
       if (data.transferToHuman) {
         connectToHumanAgent(nextHistory);
@@ -633,6 +678,19 @@ const ChatBot = () => {
         )}
       </AnimatePresence>
 
+      {!isOpen && unreadCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setIsOpen(true)}
+          className="pointer-events-auto bg-white text-gray-800 text-xs font-medium px-3 py-2 rounded-xl shadow-lg border border-teal-200 flex items-center gap-2 hover:bg-teal-50 transition animate-fade-in"
+        >
+          <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse" />
+          <span>
+            {humanMode ? 'Nueva respuesta del asesor' : 'Nueva respuesta de Áron'}
+          </span>
+        </button>
+      )}
+
       <motion.button
         ref={buttonRef}
         onClick={toggleChatbot}
@@ -660,6 +718,11 @@ const ChatBot = () => {
             alt="Áron - Asistente ConectaT"
             className="w-full h-full object-cover rounded-full pointer-events-none"
           />
+        )}
+        {!isOpen && unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs font-bold min-w-[22px] h-[22px] px-1 rounded-full flex items-center justify-center shadow-md border-2 border-white">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
         )}
         {!isOpen && (
           <span
