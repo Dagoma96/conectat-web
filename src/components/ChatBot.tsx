@@ -34,9 +34,7 @@ const ChatBot = () => {
   const [humanMode, setHumanMode] = useState(false);
   const [bridgeConnected, setBridgeConnected] = useState(false);
   const [leadInfo, setLeadInfo] = useState<LeadInfo>({ name: '', email: '', phone: '' });
-  const [leadHandled, setLeadHandled] = useState(false);
-  const [leadSaving, setLeadSaving] = useState(false);
-  const [leadError, setLeadError] = useState('');
+  const [onboardingStep, setOnboardingStep] = useState<'name' | 'email' | 'phone' | 'done'>('name');
   const [unreadCount, setUnreadCount] = useState(0);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -99,7 +97,7 @@ const ChatBot = () => {
         {
           id: 1,
           type: 'bot',
-          text: "¡Hola! Soy Áron. 👋 Estoy aquí para ayudarte a encontrar la mejor solución tecnológica. ¿Qué necesitas hoy?"
+          text: "¡Hola! Soy Áron, asistente virtual de ConectaT. 👋 Antes de comenzar, ¿me podrías indicar tu nombre completo por favor?"
         }
       ]);
       setShowOptions(true);
@@ -122,7 +120,7 @@ const ChatBot = () => {
       }
     }, 60);
     return () => clearTimeout(timer);
-  }, [messages, showOptions, isLoading, leadHandled, isOpen]);
+  }, [messages, showOptions, isLoading, onboardingStep, isOpen]);
 
   // Mantener el cursor listo en la barra de respuesta cuando responde el bot o asesor
   useEffect(() => {
@@ -151,11 +149,13 @@ const ChatBot = () => {
     sessionIdRef.current = `C${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     setHumanMode(false);
     setBridgeConnected(false);
+    setLeadInfo({ name: '', email: '', phone: '' });
+    setOnboardingStep('name');
     setMessages([
       {
         id: Date.now(),
         type: 'bot',
-        text: "¡Hola! Soy Áron. 👋 Estoy aquí para ayudarte a encontrar la mejor solución tecnológica. ¿Qué necesitas hoy?"
+        text: "¡Hola! Soy Áron, asistente virtual de ConectaT. 👋 Antes de comenzar, ¿me podrías indicar tu nombre completo por favor?"
       }
     ]);
     setShowOptions(true);
@@ -362,49 +362,100 @@ const ChatBot = () => {
     }
   };
 
-  const handleSaveLead = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = leadInfo.name.trim();
-    const email = leadInfo.email.trim();
-    const phone = leadInfo.phone.trim();
+  const handleOnboardingInput = (rawText: string) => {
+    const value = rawText.trim();
 
-    if (!name || !email || !phone) {
-      setLeadError('Por favor completa nombre, correo y número.');
-      return;
-    }
-    if (!/\S+@\S+\.\S+/.test(email)) {
-      setLeadError('Por favor ingresa un correo válido.');
-      return;
-    }
-    if (phone.replace(/\D/g, '').length < 7) {
-      setLeadError('Por favor ingresa un número de contacto válido.');
+    if (onboardingStep === 'name') {
+      const hasLetters = /[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,}/.test(value);
+      if (!hasLetters || value.length < 2 || value.length > 60 || value.includes('?')) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: 'Para poder comenzar necesito primero tu nombre completo, por favor. ¿Cómo te llamas? 😊',
+          },
+        ]);
+        return;
+      }
+
+      setLeadInfo((prev) => ({ ...prev, name: value }));
+      setOnboardingStep('email');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          type: 'bot',
+          text: `¡Mucho gusto, ${value}! 😊 Ahora, ¿me compartes tu correo electrónico por favor?`,
+        },
+      ]);
       return;
     }
 
-    setLeadError('');
-    setLeadSaving(true);
-    try {
-      await fetch(`${WA_BRIDGE_URL}/api/leads`, {
+    if (onboardingStep === 'email') {
+      const emailMatch = value.match(/\S+@\S+\.\S+/);
+      if (!emailMatch) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: 'Por favor indícame un correo electrónico válido (por ejemplo: nombre@correo.com) para poder continuar. 📧',
+          },
+        ]);
+        return;
+      }
+
+      const email = emailMatch[0];
+      setLeadInfo((prev) => ({ ...prev, email }));
+      setOnboardingStep('phone');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          type: 'bot',
+          text: '¡Perfecto! Por último, ¿cuál es tu número de celular o WhatsApp? 📱',
+        },
+      ]);
+      return;
+    }
+
+    if (onboardingStep === 'phone') {
+      const digits = value.replace(/\D/g, '');
+      if (digits.length < 7 || digits.length > 15) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: 'Necesito un número de celular o WhatsApp válido (mínimo 7 dígitos) para finalizar el registro y atenderte. 📱',
+          },
+        ]);
+        return;
+      }
+
+      const updatedLead = { ...leadInfo, phone: value };
+      setLeadInfo(updatedLead);
+      setOnboardingStep('done');
+      setShowOptions(true);
+
+      fetch(`${WA_BRIDGE_URL}/api/leads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: sessionIdRef.current,
-          name,
-          email,
-          phone,
+          name: updatedLead.name,
+          email: updatedLead.email,
+          phone: updatedLead.phone,
         }),
-      });
-    } catch (err) {
-      console.warn('No se pudo guardar el contacto:', err);
-    } finally {
-      setLeadSaving(false);
-      setLeadHandled(true);
+      }).catch((err) => console.warn('No se pudo guardar el contacto:', err));
+
       setMessages((prev) => [
         ...prev,
         {
-          id: Date.now() + Math.random(),
+          id: Date.now() + 1,
           type: 'bot',
-          text: `¡Mucho gusto, ${name}! 😊 Gracias por tus datos. ¿Qué necesitas hoy?`,
+          text: `¡Excelente, ${updatedLead.name}! Muchas gracias por tus datos. 😊 Ahora sí, cuéntame ¿en qué te puedo ayudar hoy?`,
         },
       ]);
     }
@@ -431,6 +482,12 @@ const ChatBot = () => {
     const userText = inputValue;
     setMessages(prev => [...prev, { id: Date.now(), type: 'user' as const, text: userText }]);
     setInputValue("");
+
+    if (onboardingStep !== 'done') {
+      handleOnboardingInput(userText);
+      return;
+    }
+
     setShowOptions(false);
 
     if (humanMode && bridgeConnected && socketRef.current) {
@@ -576,7 +633,8 @@ const ChatBot = () => {
               )}
 
               {/* Opciones */}
-              {showOptions && leadHandled && (
+              {/* Opciones (solo después de completar el registro conversacional) */}
+              {showOptions && onboardingStep === 'done' && (
                 <div className="grid gap-2 pl-11 animate-fade-in-up">
                   {chatOptions.map((option) => (
                     <button
@@ -593,54 +651,6 @@ const ChatBot = () => {
                 </div>
               )}
 
-              {/* Formulario obligatorio al inicio de la conversación */}
-              {!leadHandled && !humanMode && messages.length >= 1 && (
-                <form
-                  onSubmit={handleSaveLead}
-                  className="bg-white border border-teal-200 rounded-2xl p-3 shadow-sm space-y-2 ml-11"
-                >
-                  <p className="text-xs text-gray-700 font-medium leading-snug">
-                    Para atenderte mejor, por favor completa tus datos para iniciar:
-                  </p>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nombre completo *"
-                    value={leadInfo.name}
-                    onChange={(e) => setLeadInfo((p) => ({ ...p, name: e.target.value }))}
-                    className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                  />
-                  <input
-                    type="email"
-                    required
-                    placeholder="Correo electrónico *"
-                    value={leadInfo.email}
-                    onChange={(e) => setLeadInfo((p) => ({ ...p, email: e.target.value }))}
-                    className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                  />
-                  <input
-                    type="tel"
-                    required
-                    placeholder="Número / WhatsApp *"
-                    value={leadInfo.phone}
-                    onChange={(e) => setLeadInfo((p) => ({ ...p, phone: e.target.value }))}
-                    className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                  />
-                  {leadError && (
-                    <p className="text-[11px] text-red-600">{leadError}</p>
-                  )}
-                  <div className="flex items-center justify-end pt-0.5">
-                    <button
-                      type="submit"
-                      disabled={leadSaving}
-                      className="w-full text-xs bg-teal-600 text-white px-3 py-2 rounded-lg hover:bg-teal-700 transition font-semibold disabled:opacity-50"
-                    >
-                      {leadSaving ? 'Guardando...' : 'Iniciar chat'}
-                    </button>
-                  </div>
-                </form>
-              )}
-
               <div ref={messagesEndRef} />
             </div>
 
@@ -651,21 +661,25 @@ const ChatBot = () => {
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                disabled={isLoading || !leadHandled}
+                disabled={isLoading}
                 placeholder={
-                  !leadHandled
-                    ? "Completa tus datos arriba para iniciar..."
-                    : isLoading
-                      ? "Áron está escribiendo..."
-                      : "Escribe tu mensaje..."
+                  isLoading
+                    ? "Áron está escribiendo..."
+                    : onboardingStep === 'name'
+                      ? "Escribe tu nombre completo..."
+                      : onboardingStep === 'email'
+                        ? "Escribe tu correo electrónico..."
+                        : onboardingStep === 'phone'
+                          ? "Escribe tu número o WhatsApp..."
+                          : "Escribe tu mensaje..."
                 }
-                className={`w-full border rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition-colors ${isLoading || !leadHandled ? "bg-gray-200 text-gray-500 cursor-not-allowed border-gray-200" : "bg-white text-gray-700 border-gray-300"
+                className={`w-full border rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition-colors ${isLoading ? "bg-gray-200 text-gray-500 cursor-not-allowed border-gray-200" : "bg-white text-gray-700 border-gray-300"
                   }`}
               />
               <button
                 type="submit"
-                disabled={!inputValue.trim() || isLoading || !leadHandled}
-                className={`p-2 rounded-full transition-colors ${!inputValue.trim() || isLoading || !leadHandled
+                disabled={!inputValue.trim() || isLoading}
+                className={`p-2 rounded-full transition-colors ${!inputValue.trim() || isLoading
                   ? 'bg-gray-300 text-white cursor-not-allowed'
                   : 'bg-teal-600 text-white hover:bg-teal-700'
                   }`}
