@@ -366,27 +366,55 @@ const ChatBot = () => {
     const value = rawText.trim();
 
     if (onboardingStep === 'name') {
-      const hasLetters = /[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,}/.test(value);
-      if (!hasLetters || value.length < 2 || value.length > 60 || value.includes('?')) {
+      const cleaned = value
+        .replace(/^(hola+|buen[oa]s(\s+(d[ií]as|tardes|noches))?|saludos|hey)[,!.\s]*/i, '')
+        .replace(/^(mi nombre es|me llamo|soy|yo soy)\s+/i, '')
+        .trim();
+
+      const blockedWords = new Set([
+        'hola', 'buenas', 'buenos', 'dias', 'tardes', 'noches', 'hey', 'saludos',
+        'ok', 'si', 'no', 'gracias', 'ayuda', 'info', 'informacion', 'precio',
+        'cotizacion', 'reparacion', 'soporte', 'asesor', 'necesito', 'quiero',
+        'tengo', 'equipo', 'celular', 'computador', 'portatil', 'tablet',
+        'prueba', 'test', 'asdf', 'qwer', 'anonimo', 'usuario', 'cliente', 'ninguno',
+      ]);
+
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      const onlyLetters = /^[a-zA-ZáéíóúÁÉÍÓÚüÜñÑ\s]+$/.test(cleaned);
+      const validWords =
+        words.length >= 2 &&
+        words.length <= 5 &&
+        words.every(
+          (w) =>
+            w.length >= 2 &&
+            !/(.)\1{2,}/i.test(w) &&
+            !blockedWords.has(w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+        );
+
+      if (!onlyLetters || !validWords) {
         setMessages((prev) => [
           ...prev,
           {
             id: Date.now() + 1,
             type: 'bot',
-            text: 'Para poder comenzar necesito primero tu nombre completo, por favor. ¿Cómo te llamas? 😊',
+            text: 'Por favor indícame tu nombre y apellido reales para poder continuar (por ejemplo: Carlos Gómez). 😊',
           },
         ]);
         return;
       }
 
-      setLeadInfo((prev) => ({ ...prev, name: value }));
+      const formattedName = words
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+
+      setLeadInfo((prev) => ({ ...prev, name: formattedName }));
       setOnboardingStep('email');
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           type: 'bot',
-          text: `¡Mucho gusto, ${value}! 😊 Ahora, ¿me compartes tu correo electrónico por favor?`,
+          text: `¡Mucho gusto, ${formattedName}! 😊 Ahora, ¿me compartes tu correo electrónico por favor?`,
         },
       ]);
       return;
