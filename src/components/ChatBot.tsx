@@ -362,7 +362,7 @@ const ChatBot = () => {
     }
   };
 
-  const handleOnboardingInput = (rawText: string) => {
+  const handleOnboardingInput = async (rawText: string) => {
     const value = rawText.trim();
 
     if (onboardingStep === 'name') {
@@ -376,7 +376,7 @@ const ChatBot = () => {
         'ok', 'si', 'no', 'gracias', 'ayuda', 'info', 'informacion', 'precio',
         'cotizacion', 'reparacion', 'soporte', 'asesor', 'necesito', 'quiero',
         'tengo', 'equipo', 'celular', 'computador', 'portatil', 'tablet',
-        'prueba', 'test', 'asdf', 'qwer', 'anonimo', 'usuario', 'cliente', 'ninguno',
+        'prueba', 'test', 'asdf', 'qwer', 'anonimo', 'usuario', 'cliente', 'ninguno', 'malo',
       ]);
 
       const words = cleaned.split(/\s+/).filter(Boolean);
@@ -403,20 +403,52 @@ const ChatBot = () => {
         return;
       }
 
-      const formattedName = words
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
+      setIsLoading(true);
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'validate_name', candidateName: cleaned }),
+        });
+        const data = await res.json();
+        if (!data?.valid) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              type: 'bot',
+              text: 'Eso no parece un nombre real de persona. 😅 Por favor escribe tu nombre y apellido reales para poder atenderte.',
+            },
+          ]);
+          return;
+        }
 
-      setLeadInfo((prev) => ({ ...prev, name: formattedName }));
-      setOnboardingStep('email');
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: Date.now() + 1,
-          type: 'bot',
-          text: `¡Mucho gusto, ${formattedName}! 😊 Ahora, ¿me compartes tu correo electrónico por favor?`,
-        },
-      ]);
+        const formattedName =
+          data.formattedName ||
+          words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+
+        setLeadInfo((prev) => ({ ...prev, name: formattedName }));
+        setOnboardingStep('email');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: `¡Mucho gusto, ${formattedName}! 😊 Ahora, ¿me compartes tu correo electrónico por favor?`,
+          },
+        ]);
+      } catch {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: 'bot',
+            text: 'No pude validar tu nombre en este momento. ¿Me lo confirmas nuevamente (nombre y apellido)?',
+          },
+        ]);
+      } finally {
+        setIsLoading(false);
+      }
       return;
     }
 

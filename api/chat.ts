@@ -202,7 +202,56 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { messages, lead } = req.body as { messages: ChatMessage[]; lead?: LeadInfo };
+    const { messages, lead, action, candidateName } = req.body as {
+      messages?: ChatMessage[];
+      lead?: LeadInfo;
+      action?: string;
+      candidateName?: string;
+    };
+
+    if (action === 'validate_name') {
+      const rawName = String(candidateName || '').trim();
+      if (!rawName || rawName.length < 3 || rawName.length > 60) {
+        return res.status(200).json({ valid: false });
+      }
+      const prompt = `Evalúa si el siguiente texto corresponde a un nombre real de persona (nombre y apellido, o al menos un nombre propio real de persona; rechaza palabras comunes como "malo", "hola", "mesa silla", "prueba", "asdf", groserías, frases o cosas sin sentido).
+Responde ÚNICAMENTE con un JSON válido en una sola línea, sin markdown:
+{"valid": true, "formattedName": "Nombre Formateado"} si es un nombre real de persona, o {"valid": false} si no lo es.
+Texto: "${rawName.replace(/"/g, '')}"`;
+
+      const checkMessages: ChatMessage[] = [{ role: 'user', content: prompt }];
+      let rawReply: string | null = null;
+      if (geminiKey) {
+        try {
+          rawReply = await callGemini(geminiKey, checkMessages, 'Eres un validador estricto de nombres propios de personas.');
+        } catch {
+          // fallback to Groq
+        }
+      }
+      if (!rawReply && groqKey) {
+        try {
+          rawReply = await callGroq(groqKey, checkMessages, 'Eres un validador estricto de nombres propios de personas.');
+        } catch {
+          // ignore
+        }
+      }
+
+      if (rawReply) {
+        const jsonMatch = rawReply.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            const parsed = JSON.parse(jsonMatch[0]) as { valid?: boolean; formattedName?: string };
+            return res.status(200).json({
+              valid: Boolean(parsed.valid),
+              formattedName: parsed.formattedName || rawName,
+            });
+          } catch {
+            // fall through
+          }
+        }
+      }
+      return res.status(200).json({ valid: false });
+    }
 
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: 'Messages array is required' });
