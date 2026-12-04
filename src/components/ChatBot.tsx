@@ -36,6 +36,7 @@ const ChatBot = () => {
   const [leadInfo, setLeadInfo] = useState<LeadInfo>({ name: '', email: '', phone: '' });
   const [leadHandled, setLeadHandled] = useState(false);
   const [leadSaving, setLeadSaving] = useState(false);
+  const [leadError, setLeadError] = useState('');
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -149,6 +150,7 @@ const ChatBot = () => {
     socket.on('connect', () => {
       socket.emit('join_session', {
         sessionId: sessionIdRef.current,
+        clientName: leadInfo.name.trim(),
         context,
       });
     });
@@ -298,11 +300,24 @@ const ChatBot = () => {
 
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
-    const { name, email, phone } = leadInfo;
-    if (!name.trim() && !email.trim() && !phone.trim()) {
-      setLeadHandled(true);
+    const name = leadInfo.name.trim();
+    const email = leadInfo.email.trim();
+    const phone = leadInfo.phone.trim();
+
+    if (!name || !email || !phone) {
+      setLeadError('Por favor completa nombre, correo y número.');
       return;
     }
+    if (!/\S+@\S+\.\S+/.test(email)) {
+      setLeadError('Por favor ingresa un correo válido.');
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 7) {
+      setLeadError('Por favor ingresa un número de contacto válido.');
+      return;
+    }
+
+    setLeadError('');
     setLeadSaving(true);
     try {
       await fetch(`${WA_BRIDGE_URL}/api/leads`, {
@@ -310,9 +325,9 @@ const ChatBot = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: sessionIdRef.current,
-          name: name.trim(),
-          email: email.trim(),
-          phone: phone.trim(),
+          name,
+          email,
+          phone,
         }),
       });
     } catch (err) {
@@ -325,9 +340,7 @@ const ChatBot = () => {
         {
           id: Date.now() + Math.random(),
           type: 'bot',
-          text: name.trim()
-            ? `¡Mucho gusto, ${name.trim()}! 😊 Gracias por compartir tus datos. Cuéntame, ¿en qué te puedo ayudar hoy?`
-            : '¡Gracias por compartir tus datos! 😊 Cuéntame, ¿en qué te puedo ayudar hoy?',
+          text: `¡Mucho gusto, ${name}! 😊 Gracias por tus datos. ¿Qué necesitas hoy?`,
         },
       ]);
     }
@@ -499,7 +512,7 @@ const ChatBot = () => {
               )}
 
               {/* Opciones */}
-              {showOptions && (
+              {showOptions && leadHandled && (
                 <div className="grid gap-2 pl-11 animate-fade-in-up">
                   {chatOptions.map((option) => (
                     <button
@@ -516,52 +529,49 @@ const ChatBot = () => {
                 </div>
               )}
 
-              {/* Formulario sutil opcional al inicio de la conversación */}
+              {/* Formulario obligatorio al inicio de la conversación */}
               {!leadHandled && !humanMode && messages.length >= 1 && (
                 <form
                   onSubmit={handleSaveLead}
-                  className="bg-white border border-teal-100 rounded-2xl p-3 shadow-sm space-y-2 ml-11"
+                  className="bg-white border border-teal-200 rounded-2xl p-3 shadow-sm space-y-2 ml-11"
                 >
-                  <p className="text-xs text-gray-600 leading-snug">
-                    Si gustas, déjame tus datos para una atención más personalizada <span className="text-gray-400">(opcional)</span>:
+                  <p className="text-xs text-gray-700 font-medium leading-snug">
+                    Para atenderte mejor, por favor completa tus datos para iniciar:
                   </p>
                   <input
                     type="text"
-                    placeholder="Tu nombre"
+                    required
+                    placeholder="Nombre completo *"
                     value={leadInfo.name}
                     onChange={(e) => setLeadInfo((p) => ({ ...p, name: e.target.value }))}
                     className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
                   />
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input
-                      type="email"
-                      placeholder="Correo"
-                      value={leadInfo.email}
-                      onChange={(e) => setLeadInfo((p) => ({ ...p, email: e.target.value }))}
-                      className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                    />
-                    <input
-                      type="tel"
-                      placeholder="Número / WhatsApp"
-                      value={leadInfo.phone}
-                      onChange={(e) => setLeadInfo((p) => ({ ...p, phone: e.target.value }))}
-                      className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                    />
-                  </div>
-                  <div className="flex items-center justify-end gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setLeadHandled(true)}
-                      className="text-xs text-gray-500 hover:text-gray-700 px-2 py-1"
-                    >
-                      Omitir
-                    </button>
+                  <input
+                    type="email"
+                    required
+                    placeholder="Correo electrónico *"
+                    value={leadInfo.email}
+                    onChange={(e) => setLeadInfo((p) => ({ ...p, email: e.target.value }))}
+                    className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                  />
+                  <input
+                    type="tel"
+                    required
+                    placeholder="Número / WhatsApp *"
+                    value={leadInfo.phone}
+                    onChange={(e) => setLeadInfo((p) => ({ ...p, phone: e.target.value }))}
+                    className="w-full text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                  />
+                  {leadError && (
+                    <p className="text-[11px] text-red-600">{leadError}</p>
+                  )}
+                  <div className="flex items-center justify-end pt-0.5">
                     <button
                       type="submit"
                       disabled={leadSaving}
-                      className="text-xs bg-teal-600 text-white px-3 py-1 rounded-lg hover:bg-teal-700 transition font-medium disabled:opacity-50"
+                      className="w-full text-xs bg-teal-600 text-white px-3 py-2 rounded-lg hover:bg-teal-700 transition font-semibold disabled:opacity-50"
                     >
-                      {leadSaving ? 'Guardando...' : 'Enviar'}
+                      {leadSaving ? 'Guardando...' : 'Iniciar chat'}
                     </button>
                   </div>
                 </form>
@@ -577,15 +587,21 @@ const ChatBot = () => {
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                disabled={isLoading}
-                placeholder={isLoading ? "Áron está escribiendo..." : "Escribe tu mensaje..."}
-                className={`w-full border rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition-colors ${isLoading ? "bg-gray-200 text-gray-500 cursor-not-allowed border-gray-200" : "bg-white text-gray-700 border-gray-300"
+                disabled={isLoading || !leadHandled}
+                placeholder={
+                  !leadHandled
+                    ? "Completa tus datos arriba para iniciar..."
+                    : isLoading
+                      ? "Áron está escribiendo..."
+                      : "Escribe tu mensaje..."
+                }
+                className={`w-full border rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition-colors ${isLoading || !leadHandled ? "bg-gray-200 text-gray-500 cursor-not-allowed border-gray-200" : "bg-white text-gray-700 border-gray-300"
                   }`}
               />
               <button
                 type="submit"
-                disabled={!inputValue.trim() || isLoading}
-                className={`p-2 rounded-full transition-colors ${!inputValue.trim() || isLoading
+                disabled={!inputValue.trim() || isLoading || !leadHandled}
+                className={`p-2 rounded-full transition-colors ${!inputValue.trim() || isLoading || !leadHandled
                   ? 'bg-gray-300 text-white cursor-not-allowed'
                   : 'bg-teal-600 text-white hover:bg-teal-700'
                   }`}

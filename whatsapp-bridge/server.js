@@ -10,6 +10,9 @@ const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const CHAT_ID_FILE = process.env.HOME
   ? path.join(process.env.HOME, 'telegram_chat_id.txt')
   : './telegram_chat_id.txt';
+const GROUP_ID_FILE = process.env.HOME
+  ? path.join(process.env.HOME, 'telegram_group_id.txt')
+  : './telegram_group_id.txt';
 const LEADS_FILE = process.env.HOME
   ? path.join(process.env.HOME, 'leads.json')
   : './leads.json';
@@ -21,34 +24,48 @@ const ALLOWED_ORIGINS = (
   .map((s) => s.trim())
   .filter(Boolean);
 
-let agentChatId = process.env.TELEGRAM_CHAT_ID || loadSavedChatId();
+let agentChatId = process.env.TELEGRAM_CHAT_ID || loadSavedFile(CHAT_ID_FILE);
+let groupChatId = process.env.TELEGRAM_GROUP_ID || loadSavedFile(GROUP_ID_FILE);
 let lastSessionId = null;
 let pollingOffset = 0;
 
 /** Maps Telegram message_id -> web sessionId */
 const tgMsgToSession = new Map();
+/** Maps Telegram forum message_thread_id -> web sessionId */
+const topicToSession = new Map();
+/** Maps web sessionId -> Telegram forum message_thread_id */
+const sessionToTopic = new Map();
 /** Active web sessions metadata */
 const activeSessions = new Map();
 
-function loadSavedChatId() {
+function loadSavedFile(filePath) {
   try {
-    if (fs.existsSync(CHAT_ID_FILE)) {
-      const saved = fs.readFileSync(CHAT_ID_FILE, 'utf8').trim();
+    if (fs.existsSync(filePath)) {
+      const saved = fs.readFileSync(filePath, 'utf8').trim();
       return saved || null;
     }
   } catch (err) {
-    console.warn('Could not read saved chat id:', err?.message);
+    console.warn('Could not read saved file:', err?.message);
   }
   return null;
 }
 
+function saveFile(filePath, value) {
+  try {
+    fs.writeFileSync(filePath, String(value), 'utf8');
+  } catch (err) {
+    console.warn('Could not persist file:', err?.message);
+  }
+}
+
 function saveChatId(chatId) {
   agentChatId = String(chatId);
-  try {
-    fs.writeFileSync(CHAT_ID_FILE, agentChatId, 'utf8');
-  } catch (err) {
-    console.warn('Could not persist chat id:', err?.message);
-  }
+  saveFile(CHAT_ID_FILE, agentChatId);
+}
+
+function saveGroupId(chatId) {
+  groupChatId = String(chatId);
+  saveFile(GROUP_ID_FILE, groupChatId);
 }
 
 function escapeHtml(str) {
@@ -72,13 +89,43 @@ async function tgApi(method, body) {
   return data.result;
 }
 
-async function sendToAgent(htmlText) {
+async function sendToAgent(htmlText, sessionId = null) {
+  if (groupChatId && sessionId) {
+    const topicId = sessionToTopic.get(sessionId);
+    if (topicId) {
+      return tgApi('sendMessage', {
+        chat_id: groupChatId,
+        message_thread_id: topicId,
+        text: htmlText,
+        parse_mode: 'HTML',
+      });
+    }
+  }
   if (!agentChatId) throw new Error('Agent Telegram chat not linked yet');
   return tgApi('sendMessage', {
     chat_id: agentChatId,
     text: htmlText,
     parse_mode: 'HTML',
   });
+}
+
+async function ensureSessionTopic(sessionId, clientName) {
+  if (!groupChatId) return null;
+  if (sessionToTopic.has(sessionId)) return sessionToTopic.get(sessionId);
+
+  const title = clientName
+    ? `👤 ${String(clientName).slice(0, 60)} (#${sessionId})`
+    : `👤 Cliente (#${sessionId})`;
+  const topic = await tgApi('createForumTopic', {
+    chat_id: groupChatId,
+    name: title,
+  });
+  const topicId = topic?.message_thread_id;
+  if (topicId) {
+    sessionToTopic.set(sessionId, topicId);
+    topicToSession.set(topicId, sessionId);
+  }
+  return topicId || null;
 }
 
 async function pollTelegram() {
@@ -98,9 +145,22 @@ async function pollTelegram() {
         if (!msg || !msg.text) continue;
 
         const chatId = String(msg.chat.id);
+        const fromId = String(msg.from?.id || '');
         const text = msg.text.trim();
+        const isGroup = msg.chat.type === 'supergroup' || msg.chat.type === 'group';
 
-        if (text === '/start') {
+        if (isGroup && /^\/vincular(@\w+)?$/i.test(text)) {
+          if (agentChatId && fromId !== String(agentChatId)) continue;
+          saveGroupId(chatId);
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+            text: `✅ ¡Grupo con temas vinculado! (Group ID: ${chatId})\nCada cliente nuevo de la web abrirá su propio tema independiente aquí.`,
+          });
+          continue;
+        }
+
+        if (!isGroup && text === '/start') {
           saveChatId(chatId);
           await tgApi('sendMessage', {
             chat_id: chatId,
@@ -109,18 +169,24 @@ async function pollTelegram() {
           continue;
         }
 
-        if (!agentChatId) {
+        if (!isGroup && !agentChatId) {
           saveChatId(chatId);
         }
 
-        if (chatId !== String(agentChatId)) continue;
+        const isAuthorizedGroup = groupChatId && chatId === String(groupChatId);
+        const isAuthorizedPrivate = !isGroup && chatId === String(agentChatId);
+        if (!isAuthorizedGroup && !isAuthorizedPrivate) continue;
+
+        // 0) Forum Topic lookup (direct thread in group)
+        const threadId = msg.message_thread_id;
+        let targetSession = threadId ? topicToSession.get(threadId) : null;
+        let cleanText = text;
 
         // 1) Quoted reply lookup
         const replyMsg = msg.reply_to_message;
-        let targetSession = replyMsg?.message_id
-          ? tgMsgToSession.get(replyMsg.message_id)
-          : null;
-        let cleanText = text;
+        if (!targetSession && replyMsg?.message_id) {
+          targetSession = tgMsgToSession.get(replyMsg.message_id);
+        }
 
         // 2) Fallback: [Web #XXXX] in quoted message text
         if (!targetSession && replyMsg?.text) {
@@ -137,34 +203,43 @@ async function pollTelegram() {
           }
         }
 
-        // 4) Fallback: last active session
-        if (!targetSession) {
+        // 4) Fallback: last active session (only in private chat, never across topics)
+        if (!targetSession && !isGroup) {
           targetSession = lastSessionId;
         }
 
         if (targetSession && activeSessions.has(targetSession)) {
-          if (/^\/(cerrar|fin|bot)$/i.test(cleanText)) {
+          if (/^\/(cerrar|fin|bot)(@\w+)?$/i.test(cleanText)) {
             io.to(`session:${targetSession}`).emit('session_closed', {
               message:
                 'La atención con el asesor humano ha finalizado. 👋 Ahora sigues conversando con Áron (Asistente Virtual).',
             });
             activeSessions.delete(targetSession);
+            const topicId = sessionToTopic.get(targetSession);
             await tgApi('sendMessage', {
               chat_id: chatId,
+              ...(topicId ? { message_thread_id: topicId } : {}),
               text: `✅ Sesión #${targetSession} cerrada. El cliente volvió a modo Áron (IA).`,
             }).catch(() => {});
+            if (groupChatId && topicId) {
+              await tgApi('closeForumTopic', {
+                chat_id: groupChatId,
+                message_thread_id: topicId,
+              }).catch(() => {});
+            }
           } else {
             io.to(`session:${targetSession}`).emit('agent_reply', {
               text: cleanText,
               timestamp: Date.now(),
             });
           }
-        } else {
+        } else if (!isGroup || threadId) {
           await tgApi('sendMessage', {
             chat_id: chatId,
+            ...(threadId ? { message_thread_id: threadId } : {}),
             text: targetSession
               ? `⚠️ La sesión #${targetSession} ya no está activa en la web.`
-              : '⚠️ No hay sesiones web activas en este momento.',
+              : '⚠️ No hay sesiones web activas en este hilo.',
           }).catch(() => {});
         }
       }
@@ -189,21 +264,26 @@ const io = new SocketIOServer(server, {
 });
 
 io.on('connection', (socket) => {
-  socket.on('join_session', async ({ sessionId, context }) => {
+  socket.on('join_session', async ({ sessionId, clientName, context }) => {
     if (!sessionId || typeof sessionId !== 'string') return;
     socket.join(`session:${sessionId}`);
     const isNew = !activeSessions.has(sessionId);
-    activeSessions.set(sessionId, { joinedAt: Date.now() });
+    activeSessions.set(sessionId, { joinedAt: Date.now(), clientName: clientName || '' });
     lastSessionId = sessionId;
 
-    socket.emit('bridge_status', { connected: Boolean(agentChatId) });
+    socket.emit('bridge_status', { connected: Boolean(groupChatId || agentChatId) });
 
-    if (isNew && agentChatId && context) {
+    if (isNew && (groupChatId || agentChatId)) {
       try {
-        const intro = `🔔 <b>[Web #${escapeHtml(sessionId)}]</b> Nuevo cliente solicita asesor humano.\n\n<i>Resumen previo:</i>\n${escapeHtml(String(context).slice(0, 2500))}\n\n<i>(Responde citando este mensaje para contestar en la web)</i>`;
-        const sent = await sendToAgent(intro);
-        if (sent?.message_id) {
-          tgMsgToSession.set(sent.message_id, sessionId);
+        if (groupChatId) {
+          await ensureSessionTopic(sessionId, clientName);
+        }
+        if (context) {
+          const intro = `🔔 <b>[Web #${escapeHtml(sessionId)}]</b> Nuevo cliente solicita asesor humano.\n\n<i>Resumen previo:</i>\n${escapeHtml(String(context).slice(0, 2500))}`;
+          const sent = await sendToAgent(intro, sessionId);
+          if (sent?.message_id) {
+            tgMsgToSession.set(sent.message_id, sessionId);
+          }
         }
       } catch (err) {
         console.error('Error sending intro to Telegram:', err);
@@ -215,7 +295,7 @@ io.on('connection', (socket) => {
     if (!sessionId || !text || typeof text !== 'string') return;
     lastSessionId = sessionId;
 
-    if (!agentChatId) {
+    if (!groupChatId && !agentChatId) {
       socket.emit('bridge_error', {
         message: 'El asesor aún no ha vinculado Telegram.',
       });
@@ -223,8 +303,14 @@ io.on('connection', (socket) => {
     }
 
     try {
-      const payload = `💬 <b>[Web #${escapeHtml(sessionId)}]</b>\n${escapeHtml(text.trim())}`;
-      const sent = await sendToAgent(payload);
+      if (groupChatId && !sessionToTopic.has(sessionId)) {
+        const meta = activeSessions.get(sessionId);
+        await ensureSessionTopic(sessionId, meta?.clientName);
+      }
+      const payload = groupChatId
+        ? escapeHtml(text.trim())
+        : `💬 <b>[Web #${escapeHtml(sessionId)}]</b>\n${escapeHtml(text.trim())}`;
+      const sent = await sendToAgent(payload, sessionId);
       if (sent?.message_id) {
         tgMsgToSession.set(sent.message_id, sessionId);
       }
@@ -239,8 +325,8 @@ io.on('connection', (socket) => {
   socket.on('close_session', async ({ sessionId }) => {
     if (!sessionId || !activeSessions.has(sessionId)) return;
     activeSessions.delete(sessionId);
-    if (agentChatId) {
-      await sendToAgent(`ℹ️ El cliente finalizó la sesión <b>#${escapeHtml(sessionId)}</b> y volvió con Áron.`).catch(() => {});
+    if (groupChatId || agentChatId) {
+      await sendToAgent(`ℹ️ El cliente finalizó la sesión <b>#${escapeHtml(sessionId)}</b> y volvió con Áron.`, sessionId).catch(() => {});
     }
   });
 });
@@ -291,7 +377,9 @@ app.get('/health', (_req, res) => {
   res.json({
     ok: true,
     mode: 'telegram',
-    telegramConnected: Boolean(agentChatId),
+    telegramConnected: Boolean(groupChatId || agentChatId),
+    groupLinked: Boolean(groupChatId),
+    groupChatId: groupChatId || null,
     activeSessions: activeSessions.size,
   });
 });
