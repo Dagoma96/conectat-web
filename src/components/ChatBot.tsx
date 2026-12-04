@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { FaTimes, FaWrench, FaMobileAlt, FaHeadset, FaUserTie, FaPaperPlane, FaUndo } from "react-icons/fa";
+import { FaTimes, FaPaperPlane, FaUndo } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import { io, type Socket } from "socket.io-client";
 import { CONTACT_INFO } from '../data/constants';
@@ -28,7 +28,6 @@ const ChatBot = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState("");
-  const [showOptions, setShowOptions] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>([]);
   const [humanMode, setHumanMode] = useState(false);
@@ -100,7 +99,6 @@ const ChatBot = () => {
           text: "¡Hola! Soy Áron, asistente virtual de ConectaT. 👋 Antes de comenzar, ¿me podrías indicar tu nombre completo por favor?"
         }
       ]);
-      setShowOptions(true);
     }
   }, [isOpen, messages.length]);
 
@@ -120,7 +118,7 @@ const ChatBot = () => {
       }
     }, 60);
     return () => clearTimeout(timer);
-  }, [messages, showOptions, isLoading, onboardingStep, isOpen]);
+  }, [messages, isLoading, onboardingStep, isOpen]);
 
   // Mantener el cursor listo en la barra de respuesta cuando responde el bot o asesor
   useEffect(() => {
@@ -158,7 +156,6 @@ const ChatBot = () => {
         text: "¡Hola! Soy Áron, asistente virtual de ConectaT. 👋 Antes de comenzar, ¿me podrías indicar tu nombre completo por favor?"
       }
     ]);
-    setShowOptions(true);
     setInputValue("");
     setChatHistory([]);
     setIsLoading(false);
@@ -497,7 +494,6 @@ const ChatBot = () => {
       const updatedLead = { ...leadInfo, phone: value };
       setLeadInfo(updatedLead);
       setOnboardingStep('done');
-      setShowOptions(true);
 
       fetch(`${WA_BRIDGE_URL}/api/leads`, {
         method: 'POST',
@@ -515,23 +511,9 @@ const ChatBot = () => {
         {
           id: Date.now() + 1,
           type: 'bot',
-          text: `¡Excelente, ${updatedLead.name}! Muchas gracias por tus datos. 😊 Ahora sí, cuéntame ¿en qué te puedo ayudar hoy?`,
+          text: `¡Excelente, ${updatedLead.name}! Muchas gracias por tus datos. 😊 Ahora sí, cuéntame ¿en qué te puedo ayudar hoy? Puedes escribirme si necesitas reparar tu equipo, soporte técnico o buscas equipos y accesorios.`,
         },
       ]);
-    }
-  };
-
-  const handleOptionClick = (id: number, label: string) => {
-    // Agregar mensaje del usuario
-    const userMsg: Message = { id: Date.now(), type: 'user', text: label };
-    setMessages(prev => [...prev, userMsg]);
-    setShowOptions(false);
-
-    if (id === 4) {
-      connectToHumanAgent();
-    } else {
-      // Enviar a la IA
-      sendToAI(label);
     }
   };
 
@@ -548,8 +530,6 @@ const ChatBot = () => {
       return;
     }
 
-    setShowOptions(false);
-
     if (humanMode && bridgeConnected && socketRef.current) {
       socketRef.current.emit('client_message', {
         sessionId: sessionIdRef.current,
@@ -561,13 +541,6 @@ const ChatBot = () => {
     // Enviar a la IA
     sendToAI(userText);
   };
-
-  const chatOptions = [
-    { id: 1, label: "Quiero reparar mi equipo", icon: FaWrench },
-    { id: 2, label: "Busco equipos nuevos", icon: FaMobileAlt },
-    { id: 3, label: "Soporte técnico", icon: FaHeadset },
-    { id: 4, label: "Hablar con un asesor", icon: FaUserTie },
-  ];
 
   // Cerrar con tecla Escape
   useEffect(() => {
@@ -617,7 +590,7 @@ const ChatBot = () => {
                 </div>
               </div>
               <div className="flex items-center space-x-1">
-                {!showOptions && !humanMode && (
+                {onboardingStep === 'done' && !humanMode && (
                   <button
                     onClick={resetChat}
                     className="text-teal-100 hover:text-white transition p-2 hover:bg-teal-700 rounded-full"
@@ -693,24 +666,6 @@ const ChatBot = () => {
               )}
 
               {/* Opciones */}
-              {/* Opciones (solo después de completar el registro conversacional) */}
-              {showOptions && onboardingStep === 'done' && (
-                <div className="grid gap-2 pl-11 animate-fade-in-up">
-                  {chatOptions.map((option) => (
-                    <button
-                      key={option.id}
-                      onClick={() => handleOptionClick(option.id, option.label)}
-                      className="text-left bg-white hover:bg-teal-50 text-teal-700 hover:text-teal-800 p-3 rounded-xl shadow-sm border border-gray-200 transition-all duration-200 flex items-center gap-3 group"
-                    >
-                      <div className="bg-teal-100 text-teal-600 p-2 rounded-lg group-hover:bg-teal-200 transition-colors">
-                        <option.icon className="text-sm" />
-                      </div>
-                      <span className="text-sm font-medium">{option.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <div ref={messagesEndRef} />
             </div>
 
